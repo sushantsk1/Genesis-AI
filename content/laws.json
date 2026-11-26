@@ -1,0 +1,23 @@
+{
+  "constitutions": [
+    {"id": "council", "name": "Council", "term_days": 90, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667},
+    {"id": "assembly", "name": "Popular Assembly", "term_days": 90, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667},
+    {"id": "cooperative", "name": "Cooperative", "term_days": 90, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667},
+    {"id": "hereditary_monarchy", "name": "Hereditary Monarchy", "term_days": 3650, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667},
+    {"id": "merchant_association", "name": "Merchant Association", "term_days": 90, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667},
+    {"id": "research_guild", "name": "Research Guild", "term_days": 90, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667},
+    {"id": "community_group", "name": "Community Fellowship", "term_days": 90, "quorum_bp": 5000, "ordinary_pass_bp": 5001, "constitutional_pass_bp": 6667}
+  ],
+  "law_kinds": [
+    {"id": "income_tax", "min_param": 0, "max_param": 3000, "unit": "bp"},
+    {"id": "trade_tax", "min_param": 0, "max_param": 3000, "unit": "bp"},
+    {"id": "communal_access", "min_param": 0, "max_param": 1, "unit": "bool"},
+    {"id": "forest_protection", "min_param": 0, "max_param": 20, "unit": "min_stock"},
+    {"id": "land_use", "min_param": 0, "max_param": 2, "unit": "mode"},
+    {"id": "market_fee", "min_param": 0, "max_param": 1000, "unit": "bp"},
+    {"id": "education_funding", "min_param": 0, "max_param": 500, "unit": "cents"},
+    {"id": "welfare_allocation", "min_param": 0, "max_param": 500, "unit": "cents"},
+    {"id": "theft_sanction", "min_param": 1, "max_param": 7, "unit": "days_or_fine"},
+    {"id": "exclusive_partnership", "min_param": 0, "max_param": 1, "unit": "bool"}
+  ]
+}

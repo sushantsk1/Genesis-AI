@@ -1,0 +1,28 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# Local state & secrets
+.env
+state/
+tmp/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Node / Vite / Playwright
+web/node_modules/
+web/dist/
+web/public/data/
+web/test-results/
+web/playwright-report/
+
+# OS
+.DS_Store
+Thumbs.db

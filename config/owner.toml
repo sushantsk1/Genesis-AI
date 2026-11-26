@@ -1,0 +1,13 @@
+# Owner & deployment configuration.
+# Set owner_github_user_id to the repository owner's immutable numeric GitHub user ID before enabling live GitHub issue commands.
+owner_github_user_id = 0
+owner_github_username = ""
+repository = ""
+state_branch = "world-state"
+source_branch = "main"
+github_actions_schedule_approved = false
+max_commands_per_run = 20
+max_creator_messages_per_run = 5
+storage_warn_mib = 200
+git_pack_warn_mib = 250
+storage_hard_stop_mib = 500

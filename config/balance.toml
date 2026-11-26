@@ -1,0 +1,101 @@
+version = "2.0.0"
+
+[needs]
+# In thousandths (0..1000) per phase
+hunger_per_phase_milli = 70
+thirst_per_phase_milli = 100
+fatigue_per_phase_milli = 50
+work_fatigue_multiplier_bp = 15000 # 1.5x
+food_ration_relief_milli = 400
+water_ration_relief_milli = 550
+sleep_sheltered_relief_milli = 600
+sleep_outdoor_relief_milli = 300
+urgent_deficit_threshold_milli = 800
+move_fatigue_milli = 40
+
+[children]
+# Consumption multipliers in basis points (10000 = 1.0)
+under_6_food_bp = 5000
+under_6_water_bp = 6000
+age_6_12_food_bp = 7500
+age_6_12_water_bp = 8000
+
+[health]
+hunger_threshold_milli = 650
+thirst_threshold_milli = 650
+fatigue_threshold_milli = 800
+hunger_max_loss_milli = 60
+thirst_max_loss_milli = 100
+fatigue_max_loss_milli = 30
+recovery_per_day_milli = 25
+care_medicine_bonus_milli = 40
+exposure_loss_milli = 20
+contact_infection_base_bp = 150 # 0.015
+illness_min_days = 5
+illness_max_days = 14
+illness_min_damage_milli = 10
+illness_max_damage_milli = 40
+age_hazard_under_50_bp = 1 # 0.0001 -> using 1e-5 scale in 100k bp internally (1 in 100000)
+age_hazard_50_64_bp = 10
+age_hazard_65_79_bp = 50
+age_hazard_80_plus_bp = 300
+
+[environment]
+weather_persistence_bp = 6500
+forest_initial_stock = 20
+forest_regen_milli_per_day = 150
+replant_growth_days = 30
+well_daily_water_units = 35
+farm_harvest_fertility_delta_milli = -50
+farm_fallow_fertility_delta_milli = 5
+farm_compost_fertility_delta_milli = 50
+deforestation_radius = 3
+deforestation_threshold_bp = 2000
+deforestation_moisture_loss_milli = 5
+wildlife_min_initial = 40
+wildlife_max_initial = 80
+wildlife_growth_rate_bp = 200 # 0.02
+pollution_daily_dissipation_bp = 50 # 0.005
+
+[economy]
+food_spoilage_exposed_bp = 100 # 1%
+food_spoilage_granary_bp = 20 # 0.2%
+market_order_max_days = 3
+reference_price_adjust_bp = 500 # 0.05
+building_daily_decay_bp = 5 # 0.05%
+building_unusable_condition_bp = 2000 # 20%
+demolish_salvage_cap_bp = 2500 # 25%
+crop_base_food_units = 24
+crop_growth_units_required = 7
+crop_tending_days_required = 3
+max_tax_rate_bp = 3000 # 30%
+
+[demography]
+gestational_min_age = 18
+gestational_max_age = 45
+partner_min_age = 18
+partner_max_age = 60
+min_health_for_child_milli = 550
+min_household_food_days = 14
+min_days_since_birth = 540
+conception_chance_bp = 1500 # 0.15
+attempt_cooldown_days = 30
+pregnancy_duration_days = 270
+child_trait_variation_milli = 150
+
+[cognition]
+perception_radius = 4
+max_candidates = 12
+max_plan_candidates = 4
+max_active_goals = 3
+goal_reassess_days = 14
+max_plan_horizon_days = 90
+hot_episodic_limit = 64
+hot_semantic_limit = 32
+softmax_temp_milli = 100
+jitter_milli = 25
+ema_old_bp = 9000
+ema_new_bp = 1000
+personality_monthly_cap_milli = 10
+emotion_fear_decay_bp = 9000
+emotion_grief_decay_bp = 9950

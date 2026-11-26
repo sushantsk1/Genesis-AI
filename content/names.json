@@ -1,0 +1,21 @@
+{
+  "first_names": [
+    "Alden", "Bryn", "Cora", "Darian", "Elara", "Fenn", "Gideon", "Hana",
+    "Ivor", "Jora", "Kael", "Lina", "Maren", "Nolan", "Orin", "Petra",
+    "Quin", "Rhea", "Soren", "Talia", "Ulan", "Vera", "Wren", "Yara",
+    "Zane", "Ansel", "Brida", "Calix", "Dahlia", "Ewan", "Freya", "Garin",
+    "Helena", "Idris", "Juniper", "Kieran", "Lyra", "Milo", "Nadia", "Otis"
+  ],
+  "family_names": [
+    "Ashford", "Brook", "Cedar", "Dale", "Elder", "Field", "Grove", "Heath",
+    "Ironwood", "Kestrel", "Lark", "Meadow", "North", "Oakhaven", "Pine", "Reed",
+    "River", "Stone", "Thorn", "Vale", "Wells", "Wilde", "Willow", "Wood"
+  ],
+  "settlement_names": [
+    "Oakhaven", "Riverbend", "Stonebridge", "Clearwell", "Fernhollow",
+    "Sunmeadow", "Cedarford", "Mossgate", "Highridge", "Willowbank"
+  ],
+  "culture_names": [
+    "Hearthbound", "Riverfolk", "Seedkeepers", "Stonewrights", "Dawnwatchers", "Wayfarers"
+  ]
+}

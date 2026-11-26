@@ -1,0 +1,25 @@
+{
+  "resources": [
+    {"id": "food", "name": "Food", "unit": "milliunit", "discrete": false, "perishable_bp": 100, "granary_perishable_bp": 20, "reference_price_cents": 120, "min_price_cents": 20, "max_price_cents": 2000, "tech_tier": "agricultural"},
+    {"id": "water", "name": "Potable Water", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 60, "min_price_cents": 10, "max_price_cents": 1000, "tech_tier": "agricultural"},
+    {"id": "seed", "name": "Seed", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 150, "min_price_cents": 30, "max_price_cents": 2000, "tech_tier": "agricultural"},
+    {"id": "wood", "name": "Wood", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 100, "min_price_cents": 20, "max_price_cents": 1500, "tech_tier": "agricultural"},
+    {"id": "stone", "name": "Stone", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 130, "min_price_cents": 25, "max_price_cents": 1800, "tech_tier": "agricultural"},
+    {"id": "fuel", "name": "Fuel", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 160, "min_price_cents": 30, "max_price_cents": 2500, "tech_tier": "agricultural"},
+    {"id": "cloth", "name": "Cloth", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 240, "min_price_cents": 50, "max_price_cents": 3000, "tech_tier": "agricultural"},
+    {"id": "basic_tool", "name": "Basic Tool", "unit": "item", "discrete": true, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 400, "min_price_cents": 100, "max_price_cents": 5000, "tech_tier": "agricultural"},
+    {"id": "iron_ore", "name": "Iron Ore", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 220, "min_price_cents": 50, "max_price_cents": 3500, "tech_tier": "agricultural"},
+    {"id": "gold_ore", "name": "Gold Ore", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 500, "min_price_cents": 100, "max_price_cents": 8000, "tech_tier": "agricultural"},
+    {"id": "gold", "name": "Gold Coin", "unit": "cent", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 100, "min_price_cents": 100, "max_price_cents": 100, "tech_tier": "agricultural"},
+    {"id": "iron", "name": "Iron Ingot", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 420, "min_price_cents": 100, "max_price_cents": 6000, "tech_tier": "early_metallurgy"},
+    {"id": "iron_tool", "name": "Iron Tool", "unit": "item", "discrete": true, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 800, "min_price_cents": 200, "max_price_cents": 10000, "tech_tier": "early_metallurgy"},
+    {"id": "medicine", "name": "Medicine", "unit": "milliunit", "discrete": false, "perishable_bp": 10, "granary_perishable_bp": 10, "reference_price_cents": 600, "min_price_cents": 150, "max_price_cents": 8000, "tech_tier": "medieval"},
+    {"id": "alloys", "name": "Alloys", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 900, "min_price_cents": 250, "max_price_cents": 12000, "tech_tier": "early_industrial"},
+    {"id": "machine_parts", "name": "Machine Parts", "unit": "item", "discrete": true, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 1200, "min_price_cents": 300, "max_price_cents": 15000, "tech_tier": "early_industrial"},
+    {"id": "energy", "name": "Electrical Energy", "unit": "milliunit", "discrete": false, "perishable_bp": 10000, "granary_perishable_bp": 10000, "reference_price_cents": 300, "min_price_cents": 50, "max_price_cents": 5000, "tech_tier": "electrical"},
+    {"id": "electric_tool", "name": "Electric Tool", "unit": "item", "discrete": true, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 1800, "min_price_cents": 500, "max_price_cents": 20000, "tech_tier": "electrical"},
+    {"id": "electronic_components", "name": "Electronic Components", "unit": "item", "discrete": true, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 2200, "min_price_cents": 600, "max_price_cents": 25000, "tech_tier": "modern"},
+    {"id": "advanced_materials_composite", "name": "Advanced Materials", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 3500, "min_price_cents": 1000, "max_price_cents": 40000, "tech_tier": "futuristic"},
+    {"id": "fusion_fuel", "name": "Fusion Fuel", "unit": "milliunit", "discrete": false, "perishable_bp": 0, "granary_perishable_bp": 0, "reference_price_cents": 4000, "min_price_cents": 1000, "max_price_cents": 50000, "tech_tier": "futuristic"}
+  ]
+}

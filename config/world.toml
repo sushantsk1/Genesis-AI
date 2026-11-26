@@ -1,0 +1,42 @@
+[terrain]
+tile_size_px = 16
+min_fertile_tiles_within_12 = 80
+min_forest_tiles_within_24 = 100
+min_stone_tiles_within_24 = 30
+min_water_access_tiles = 3
+max_seed_retries = 20
+chunk_size = 16
+
+[starting_settlement]
+name = "Oakhaven"
+shelters = 10
+farm_plots = 12
+wells = 1
+granaries = 1
+communal_stores = 1
+workshops = 1
+markets = 1
+basic_tools = 12
+food_units = 600
+water_units = 300
+seed_units = 80
+fuel_units = 40
+wood_units = 160
+stone_units = 100
+iron_ore_units = 30
+gold_per_founder = 10
+
+[capacities]
+granary_food_units = 300
+communal_store_food_units = 300
+potable_reservoir_water_units = 300
+seed_store_units = 100
+outdoor_tile_soft_capacity = 4
+
+[aptitude_mix]
+farming = 6
+gathering = 3
+crafting = 3
+trading = 2
+care_learning = 2
+general_labor = 4

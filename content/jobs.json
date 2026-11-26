@@ -1,0 +1,12 @@
+{
+  "jobs": [
+    {"id": "farmer", "name": "Farmer", "primary_skill": "farming", "default_wage_cents": 80},
+    {"id": "gatherer", "name": "Gatherer", "primary_skill": "exploration", "default_wage_cents": 70},
+    {"id": "crafter", "name": "Crafter", "primary_skill": "crafting", "default_wage_cents": 95},
+    {"id": "builder", "name": "Builder", "primary_skill": "building", "default_wage_cents": 95},
+    {"id": "trader", "name": "Trader", "primary_skill": "trade", "default_wage_cents": 90},
+    {"id": "healer", "name": "Healer", "primary_skill": "medicine", "default_wage_cents": 100},
+    {"id": "scholar", "name": "Scholar", "primary_skill": "learning", "default_wage_cents": 100},
+    {"id": "laborer", "name": "General Laborer", "primary_skill": "building", "default_wage_cents": 65}
+  ]
+}

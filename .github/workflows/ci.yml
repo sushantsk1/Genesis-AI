@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+      - name: Install engine locked dependencies
+        run: cd engine && uv sync --frozen --python 3.12
+      - name: Lint & pytest
+        run: |
+          cd engine
+          uv run ruff check src tests
+          uv run pytest -v
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Generate fixture world & public export
+        run: |
+          cd engine
+          uv sync --frozen --python 3.12
+          uv run genesis init --seed 281019 --state-dir /tmp/ci-state
+          uv run genesis advance --days 7 --state-dir /tmp/ci-state --offline
+          uv run genesis export --state-dir /tmp/ci-state --out ../web/public
+      - name: Typecheck, test, build web
+        run: |
+          cd web
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build

@@ -1,0 +1,25 @@
+{
+  "practices": [
+    {"id": "harvest_festival", "name": "Harvest Festival", "food_cost_milli": 500, "morale_bonus_milli": 50, "frequency_days": 91},
+    {"id": "remembrance_ritual", "name": "Remembrance Ritual", "food_cost_milli": 250, "morale_bonus_milli": 40, "frequency_days": 30},
+    {"id": "mutual_aid_day", "name": "Mutual Aid Day", "food_cost_milli": 250, "morale_bonus_milli": 45, "frequency_days": 30},
+    {"id": "storytelling", "name": "Storytelling Gathering", "food_cost_milli": 0, "morale_bonus_milli": 35, "frequency_days": 14},
+    {"id": "scholarship", "name": "Circle of Scholarship", "food_cost_milli": 0, "morale_bonus_milli": 30, "frequency_days": 14},
+    {"id": "environmental_stewardship", "name": "Stewardship Vigil", "food_cost_milli": 0, "morale_bonus_milli": 35, "frequency_days": 30},
+    {"id": "trade_celebration", "name": "Market Fair", "food_cost_milli": 500, "morale_bonus_milli": 45, "frequency_days": 30}
+  ],
+  "doctrine_tags": [
+    "dawn_keepers",
+    "hearth_stewards",
+    "river_watchers",
+    "sky_listeners",
+    "stone_makers",
+    "seed_bearers"
+  ],
+  "ideology_axes": [
+    "collective_vs_private",
+    "tradition_vs_change",
+    "central_vs_distributed",
+    "open_vs_guarded_trade"
+  ]
+}
