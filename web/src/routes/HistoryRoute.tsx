@@ -40,7 +40,8 @@ export const HistoryRoute: React.FC<{ initialEventId?: string | null }> = ({ ini
 
   return (
     <div className="grid-2">
-      <div className="card">
+      <div className="card gazette-card">
+        <div className="gazette-masthead">THE GENESIS GAZETTE · OFFICIAL WORLD CHRONICLE</div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <h2 style={{ margin: 0 }}>World Chronicle ({filtered.length})</h2>
           <select aria-label="Filter event type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>

@@ -68,8 +68,63 @@ def build_phase_context(
             lst.append(m)
 
     rel_fam_by_c: dict[str, dict[str, int]] = {}
-    for rr in conn.execute("SELECT source_id, target_id, familiarity FROM relationship").fetchall():
+    partners_by_c: dict[str, set[str]] = {}
+    for rr in conn.execute("SELECT source_id, target_id, familiarity, is_partner FROM relationship").fetchall():
         rel_fam_by_c.setdefault(rr["source_id"], {})[rr["target_id"]] = int(rr["familiarity"])
+        if rr["is_partner"]:
+            partners_by_c.setdefault(rr["source_id"], set()).add(rr["target_id"])
+
+    tasks_active = [
+        {
+            "id": t["id"],
+            "actor_id": t["actor_id"],
+            "kind": t["kind"],
+            "target": json.loads(t["target_json"]),
+            "progress": t["progress"],
+            "required_work": t["required_work"],
+        }
+        for t in conn.execute(
+            "SELECT id, actor_id, kind, target_json, progress, required_work FROM task WHERE status = 'active' ORDER BY id"
+        ).fetchall()
+    ]
+
+    institutions = [
+        {
+            "id": i["id"],
+            "name": i["name"],
+            "settlement_id": i["settlement_id"],
+            "members": set(json.loads(i["member_ids_json"])),
+        }
+        for i in conn.execute("SELECT id, name, settlement_id, member_ids_json FROM institution ORDER BY id").fetchall()
+    ]
+
+    open_proposals = [
+        {
+            "id": pr["id"],
+            "kind": pr["kind"],
+            "initiator_id": pr["initiator_id"],
+            "institution_id": pr["institution_id"],
+            "targets": json.loads(pr["targets_json"]),
+        }
+        for pr in conn.execute(
+            "SELECT id, kind, initiator_id, institution_id, targets_json FROM proposal WHERE status = 'open' ORDER BY id"
+        ).fetchall()
+    ]
+    votes_cast = {
+        (v["proposal_id"], v["voter_id"])
+        for v in conn.execute("SELECT proposal_id, voter_id FROM proposal_vote").fetchall()
+    }
+    pregnant_ids: set[str] = set()
+    for pg in conn.execute("SELECT parent_a_id, parent_b_id FROM pregnancy WHERE status = 'active'").fetchall():
+        pregnant_ids.add(pg["parent_a_id"])
+        pregnant_ids.add(pg["parent_b_id"])
+    reserved_births = conn.execute(
+        "SELECT COUNT(*) AS c FROM birth_reservation WHERE status = 'reserved'"
+    ).fetchone()["c"]
+    settlement_names = {
+        r["id"]: r["name"]
+        for r in conn.execute("SELECT id, name FROM settlement WHERE status = 'active'").fetchall()
+    }
 
     structures = [
         {
@@ -140,6 +195,14 @@ def build_phase_context(
         "beliefs_by_c": beliefs_by_c,
         "memories_by_c": memories_by_c,
         "rel_fam_by_c": rel_fam_by_c,
+        "partners_by_c": partners_by_c,
+        "tasks_active": tasks_active,
+        "institutions": institutions,
+        "open_proposals": open_proposals,
+        "votes_cast": votes_cast,
+        "pregnant_ids": pregnant_ids,
+        "reserved_births": reserved_births,
+        "settlement_names": settlement_names,
         "structures": structures,
         "farms": farms,
         "open_orders": open_orders,
@@ -437,7 +500,7 @@ def generate_candidates(
         )
         return candidates, []
 
-    # Check food/water urgent need -> offer EAT/DRINK ONLY if authorized stock actually has food/water (§24.3)
+    # Authorized account balance lookup shared across survival, building, and crafting checks
     if phase_ctx is not None:
         auth_accts = [c_row["account_id"]]
         if c_row["household_id"] and c_row["household_id"] in phase_ctx["hh_shared_acct"]:
@@ -447,23 +510,38 @@ def generate_candidates(
             if c_row["settlement_id"] in phase_ctx["st_pub_acct"]:
                 auth_accts.append(phase_ctx["st_pub_acct"][c_row["settlement_id"]])
         bal_map = phase_ctx["balances_by_acct"]
-        has_auth_food = any(bal_map.get(a, {}).get("food", 0) >= 100 for a in auth_accts)
-        has_auth_water = any(bal_map.get(a, {}).get("water", 0) >= 100 for a in auth_accts)
+
+        def auth_qty(res_id: str) -> int:
+            return sum(bal_map.get(a, {}).get(res_id, 0) for a in auth_accts)
+
+        has_auth_food = auth_qty("food") >= 100
+        has_auth_water = auth_qty("water") >= 100
     else:
-        has_auth_food = conn.execute(
-            """SELECT 1 FROM balance b WHERE b.resource_id = 'food' AND b.quantity >= 100
-               AND (b.account_id = ? OR b.account_id IN (SELECT shared_account_id FROM household WHERE id = ?)
-                    OR b.account_id IN (SELECT inventory_account_id FROM structure WHERE settlement_id = ? AND status = 'active' AND inventory_account_id IS NOT NULL)
-                    OR b.account_id IN (SELECT public_account_id FROM settlement WHERE id = ?)) LIMIT 1""",
-            (c_row["account_id"], c_row["household_id"], c_row["settlement_id"], c_row["settlement_id"]),
-        ).fetchone() is not None
-        has_auth_water = conn.execute(
-            """SELECT 1 FROM balance b WHERE b.resource_id = 'water' AND b.quantity >= 100
-               AND (b.account_id = ? OR b.account_id IN (SELECT shared_account_id FROM household WHERE id = ?)
-                    OR b.account_id IN (SELECT inventory_account_id FROM structure WHERE settlement_id = ? AND status = 'active' AND inventory_account_id IS NOT NULL)
-                    OR b.account_id IN (SELECT public_account_id FROM settlement WHERE id = ?)) LIMIT 1""",
-            (c_row["account_id"], c_row["household_id"], c_row["settlement_id"], c_row["settlement_id"]),
-        ).fetchone() is not None
+        auth_accts = [c_row["account_id"]]
+        if c_row["household_id"]:
+            hh = conn.execute("SELECT shared_account_id FROM household WHERE id = ?", (c_row["household_id"],)).fetchone()
+            if hh:
+                auth_accts.append(hh["shared_account_id"])
+        if c_row["settlement_id"]:
+            for st in conn.execute(
+                "SELECT inventory_account_id FROM structure WHERE settlement_id = ? AND status = 'active' AND inventory_account_id IS NOT NULL",
+                (c_row["settlement_id"],),
+            ).fetchall():
+                auth_accts.append(st["inventory_account_id"])
+            sr = conn.execute("SELECT public_account_id FROM settlement WHERE id = ?", (c_row["settlement_id"],)).fetchone()
+            if sr:
+                auth_accts.append(sr["public_account_id"])
+
+        def auth_qty(res_id: str) -> int:
+            ph = ",".join("?" for _ in auth_accts)
+            row = conn.execute(
+                f"SELECT COALESCE(SUM(quantity), 0) FROM balance WHERE resource_id = ? AND account_id IN ({ph})",
+                (res_id, *auth_accts),
+            ).fetchone()
+            return int(row[0])
+
+        has_auth_food = auth_qty("food") >= 100
+        has_auth_water = auth_qty("water") >= 100
 
     if view.needs["hunger"] >= 500 and has_auth_food:
         candidates.append(
@@ -830,6 +908,128 @@ def generate_candidates(
                         )
                         break
 
+        # Construction, repair & expansion (WORK/DAWN when basic survival reserves are healthy)
+        if phase_ctx is not None and view.settlement_id:
+            active_builds = [
+                t for t in phase_ctx["tasks_active"]
+                if t["kind"].startswith("build_") and t["target"].get("settlement_id") == view.settlement_id
+            ]
+            if active_builds:
+                bt = active_builds[0]
+                bx, by = int(bt["target"]["x"]), int(bt["target"]["y"])
+                if abs(bx - cx) + abs(by - cy) <= 1:
+                    candidates.append(
+                        CandidateAction(
+                            candidate_id=f"cand_work_build_{bt['id']}",
+                            action_type="WORK_BUILD",
+                            action_family="build",
+                            params={"task_id": bt["id"]},
+                            target_id=bt["id"],
+                            target_x=bx,
+                            target_y=by,
+                            goal_progress_milli=720 if view.job in ("laborer", "crafter") else 580,
+                            commitment_milli=700,
+                            summary=f"Work on {bt['kind'].replace('build_', '')} at ({bx},{by})",
+                        )
+                    )
+                elif view.job in ("laborer", "crafter"):
+                    candidates.append(
+                        CandidateAction(
+                            candidate_id=f"cand_move_build_{bt['id']}",
+                            action_type="MOVE",
+                            action_family="move",
+                            params={"to_x": bx, "to_y": by},
+                            target_x=bx,
+                            target_y=by,
+                            goal_progress_milli=620,
+                            summary=f"Walk to construction site ({bx},{by})",
+                        )
+                    )
+            else:
+                # Repair worn structures (<85% condition) if wood is available
+                worn = next(
+                    (s for s in view.nearby_structures if s["condition_bp"] < 8500 and abs(s["x"] - cx) + abs(s["y"] - cy) <= 1),
+                    None,
+                )
+                if worn and auth_qty("wood") >= 1000:
+                    candidates.append(
+                        CandidateAction(
+                            candidate_id=f"cand_repair_{worn['id']}",
+                            action_type="REPAIR",
+                            action_family="build",
+                            params={"structure_id": worn["id"]},
+                            target_id=worn["id"],
+                            goal_progress_milli=590,
+                            summary=f"Repair {worn['kind']} at ({worn['x']},{worn['y']})",
+                        )
+                    )
+                elif auth_qty("wood") >= 18000 and auth_qty("stone") >= 10000 and auth_qty("food") >= 60000:
+                    # Propose a new structure needed by the settlement
+                    st_structs = [s for s in phase_ctx["structures"] if s["settlement_id"] == view.settlement_id]
+                    st_kinds = {s["kind"] for s in st_structs}
+                    huts_cnt = sum(1 for s in st_structs if s["kind"] == "hut")
+                    roads_cnt = sum(1 for s in st_structs if s["kind"] == "road")
+                    t_stat = phase_ctx["tech_status"]
+                    build_kind: str | None = None
+                    if t_stat.get((view.settlement_id, "writing")) == "unlocked" and "school" not in st_kinds:
+                        build_kind = "school"
+                    elif t_stat.get((view.settlement_id, "basic_sanitation")) == "unlocked" and "clinic" not in st_kinds:
+                        build_kind = "clinic"
+                    elif t_stat.get((view.settlement_id, "wind_water_power")) == "unlocked" and "mill" not in st_kinds:
+                        build_kind = "mill"
+                    elif len(phase_ctx["farms"]) < max(12, len(phase_ctx["living"]) // 2 + 4):
+                        build_kind = "farm_plot"
+                    elif huts_cnt < max(10, len(phase_ctx["living"]) // 2 + 2):
+                        build_kind = "hut"
+                    elif roads_cnt < 10:
+                        build_kind = "road"
+
+                    bdef = bundle.content.buildings.get(build_kind) if build_kind else None
+                    if bdef is not None:
+                        mats_ok = all(
+                            auth_qty(r_id) >= (u if bundle.content.resources[r_id].discrete else u * 1000)
+                            for r_id, u in bdef.materials.items()
+                        )
+                        if mats_ok:
+                            occupied = {
+                                (s["x"], s["y"])
+                                for s in phase_ctx["structures"]
+                                if s["kind"] not in ("road", "bridge")
+                            }
+                            tiles_dict = phase_ctx["tiles"]
+                            site: tuple[int, int] | None = None
+                            for r_dist in range(1, 6):
+                                for dx in range(-r_dist, r_dist + 1):
+                                    rem = r_dist - abs(dx)
+                                    for dy in ((0,) if rem == 0 else (-rem, rem)):
+                                        tx, ty = cx + dx, cy + dy
+                                        td = tiles_dict.get((tx, ty))
+                                        if (
+                                            td is not None
+                                            and td["passable"]
+                                            and td["biome"] not in ("river", "lake", "mountain")
+                                            and (build_kind in ("road", "bridge") or (tx, ty) not in occupied)
+                                        ):
+                                            site = (tx, ty)
+                                            break
+                                    if site is not None:
+                                        break
+                                if site is not None:
+                                    break
+                            if site is not None:
+                                candidates.append(
+                                    CandidateAction(
+                                        candidate_id=f"cand_start_build_{build_kind}",
+                                        action_type="START_BUILD",
+                                        action_family="build",
+                                        params={"kind": build_kind, "x": site[0], "y": site[1]},
+                                        target_x=site[0],
+                                        target_y=site[1],
+                                        goal_progress_milli=660 if view.job in ("laborer", "crafter") else 520,
+                                        summary=f"Start building {bdef.name} at ({site[0]},{site[1]})",
+                                    )
+                                )
+
     # SOCIAL phase candidates (or anytime someone is adjacent)
     if view.nearby_citizens:
         other = view.nearby_citizens[0]
@@ -859,9 +1059,137 @@ def generate_candidates(
                     )
                 )
 
+                # Partnership proposal / acceptance & family planning (SOCIAL/DAWN)
+                if phase_ctx is not None:
+                    my_partners = phase_ctx["partners_by_c"].get(view.citizen_id, set())
+                    if not my_partners:
+                        other_row = phase_ctx["citizen_by_id"].get(other["id"])
+                        open_prop = next(
+                            (
+                                pr for pr in phase_ctx["open_proposals"]
+                                if pr["kind"] == "partnership"
+                                and pr["initiator_id"] == other["id"]
+                                and view.citizen_id in pr["targets"]
+                            ),
+                            None,
+                        )
+                        other_age = citizen_age_years(other_row["birth_day"], view.day) if other_row else 0
+                        other_partners = phase_ctx["partners_by_c"].get(other["id"], set())
+                        fam = phase_ctx["rel_fam_by_c"].get(view.citizen_id, {}).get(other["id"], 0)
+                        if other_row and other_age >= 18 and not other_partners and (
+                            open_prop is not None
+                            or (other_row["reproductive_category"] != c_row["reproductive_category"] and fam >= 150)
+                        ):
+                            candidates.append(
+                                CandidateAction(
+                                    candidate_id=f"cand_partner_{other['id']}",
+                                    action_type="PROPOSE_PARTNERSHIP",
+                                    action_family="social",
+                                    params={"target_id": other["id"]},
+                                    target_id=other["id"],
+                                    social_effect_milli=840 if open_prop else 680,
+                                    goal_progress_milli=650,
+                                    summary=f"{'Accept' if open_prop else 'Propose'} partnership with {other['name']}",
+                                )
+                            )
+
+    if phase_ctx is not None and view.phase in ("SOCIAL", "DAWN") and age >= 18:
+        my_partners = phase_ctx["partners_by_c"].get(view.citizen_id, set())
+        if my_partners and age <= 45 and view.needs["health"] >= 600:
+            partner_id = sorted(my_partners)[0]
+            partner_row = phase_ctx["citizen_by_id"].get(partner_id)
+            if (
+                partner_row is not None
+                and partner_row["reproductive_category"] != c_row["reproductive_category"]
+                and view.citizen_id not in phase_ctx["pregnant_ids"]
+                and partner_id not in phase_ctx["pregnant_ids"]
+                and len(phase_ctx["living"]) + phase_ctx["reserved_births"] < bundle.simulation.max_living_citizens
+                and auth_qty("food") >= 40000
+            ):
+                candidates.append(
+                    CandidateAction(
+                        candidate_id=f"cand_plan_child_{partner_id}",
+                        action_type="PLAN_CHILD",
+                        action_family="family",
+                        params={"partner_id": partner_id},
+                        target_id=partner_id,
+                        social_effect_milli=800,
+                        goal_progress_milli=740,
+                        summary="Plan to start a family together",
+                    )
+                )
+
+        # Settlement institution formation, law proposals & voting (SOCIAL)
+        if view.settlement_id and view.phase == "SOCIAL":
+            st_insts = [i for i in phase_ctx["institutions"] if i["settlement_id"] == view.settlement_id]
+            if not st_insts:
+                adult_members = [
+                    oc["id"] for oc in phase_ctx["living"]
+                    if oc["settlement_id"] == view.settlement_id and citizen_age_years(oc["birth_day"], view.day) >= 18
+                ]
+                if len(adult_members) >= 3 and (view.values.get("loyalty", 0) >= 140 or view.personality.get("ambition", 500) >= 650):
+                    ordered_m = [view.citizen_id] + [m for m in adult_members if m != view.citizen_id][:2]
+                    st_name = phase_ctx["settlement_names"].get(view.settlement_id, "Settlement")
+                    candidates.append(
+                        CandidateAction(
+                            candidate_id="cand_propose_institution",
+                            action_type="PROPOSE_INSTITUTION",
+                            action_family="politics",
+                            params={
+                                "name": f"{st_name} Council",
+                                "kind": "council",
+                                "constitution": "majority",
+                                "member_ids": ordered_m,
+                            },
+                            social_effect_milli=700,
+                            goal_progress_milli=680,
+                            summary=f"Establish {st_name} Council",
+                        )
+                    )
+            else:
+                my_inst = next((i for i in st_insts if view.citizen_id in i["members"]), None)
+                if my_inst is not None:
+                    open_p = next(
+                        (
+                            pr for pr in phase_ctx["open_proposals"]
+                            if pr["institution_id"] == my_inst["id"]
+                            and pr["kind"] in ("law", "election")
+                            and (pr["id"], view.citizen_id) not in phase_ctx["votes_cast"]
+                        ),
+                        None,
+                    )
+                    if open_p is not None:
+                        choice = "yes" if view.values.get("fairness", 0) + view.values.get("loyalty", 0) >= 220 else "no"
+                        candidates.append(
+                            CandidateAction(
+                                candidate_id=f"cand_vote_{open_p['id']}",
+                                action_type="VOTE",
+                                action_family="politics",
+                                params={"proposal_id": open_p["id"], "choice": choice},
+                                target_id=open_p["id"],
+                                social_effect_milli=740,
+                                summary=f"Vote {choice} on council proposal",
+                            )
+                        )
+                    elif view.day % 30 == 0 and not any(
+                        pr["institution_id"] == my_inst["id"] for pr in phase_ctx["open_proposals"]
+                    ):
+                        candidates.append(
+                            CandidateAction(
+                                candidate_id="cand_propose_law",
+                                action_type="PROPOSE_LAW",
+                                action_family="politics",
+                                params={"institution_id": my_inst["id"], "law_kind": "tax_rate", "parameter": 500},
+                                target_id=my_inst["id"],
+                                social_effect_milli=650,
+                                summary="Propose 5% settlement public tax law",
+                            )
+                        )
+
     # Market trade candidate when near market & holding surplus goods or gold
     market = next((s for s in view.nearby_structures if s["kind"] == "market"), None)
     if age >= 18 and market and abs(market["x"] - cx) + abs(market["y"] - cy) <= 1:
+        offered_trade = False
         for res in ("wood", "stone", "food", "basic_tool"):
             qty = view.inventory.get(res, 0)
             threshold = 2 if res == "basic_tool" else 3000
@@ -884,7 +1212,36 @@ def generate_candidates(
                         summary=f"Offer {res} on local market",
                     )
                 )
+                offered_trade = True
                 break
+        gold_bal = view.inventory.get("gold", 0)
+        if not offered_trade and gold_bal >= 150:
+            sell_ord = next(
+                (o for o in view.local_market_orders if o["side"] == "sell" and o["limit_price_cents"] <= gold_bal),
+                None,
+            )
+            if sell_ord is not None:
+                res_b = sell_ord["resource"]
+                res_def_b = bundle.content.resources.get(res_b)
+                buy_q = 1 if (res_def_b and res_def_b.discrete) else min(1000, int(sell_ord["qty_remaining"]))
+                if buy_q > 0:
+                    candidates.append(
+                        CandidateAction(
+                            candidate_id=f"cand_buy_{res_b}",
+                            action_type="OFFER_TRADE",
+                            action_family="trade",
+                            params={
+                                "market_id": market["id"],
+                                "side": "buy",
+                                "resource": res_b,
+                                "quantity": buy_q,
+                                "limit_price_cents": int(sell_ord["limit_price_cents"]),
+                            },
+                            target_id=market["id"],
+                            goal_progress_milli=580,
+                            summary=f"Buy {res_b} on local market",
+                        )
+                    )
 
     # Leisure / exploration fallback
     if len(candidates) < 12:

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { CitizenPortrait } from '../components/CitizenPortrait';
 import { useWorldStore } from '../store/useWorldStore';
 
 export const CitizensRoute: React.FC = () => {
@@ -79,7 +80,19 @@ export const CitizensRoute: React.FC = () => {
           <tbody>
             {pageSlice.map((c) => (
               <tr key={c.id}>
-                <td><a href={`#/citizens/${c.id}`}>{c.name}</a></td>
+                <td>
+                  <div className="citizen-name-cell">
+                    <CitizenPortrait
+                      seed={c.appearance_seed}
+                      name={c.name}
+                      job={c.job}
+                      ageYears={c.age_years}
+                      category={c.reproductive_category}
+                      size={28}
+                    />
+                    <a href={`#/citizens/${c.id}`}>{c.name}</a>
+                  </div>
+                </td>
                 <td>{c.age_years}</td>
                 <td>{c.job || '—'}</td>
                 <td>{c.status}</td>

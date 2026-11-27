@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { loadCitizenDetail } from '../api/snapshot';
+import { CitizenPortrait } from '../components/CitizenPortrait';
+import { StatBar } from '../components/StatBar';
 import { useWorldStore } from '../store/useWorldStore';
 import type { CitizenDetail } from '../types/genesis';
+
+function toneForNeedKey(key: string): 'health' | 'energy' | 'mood' | 'hunger' | 'neutral' {
+  if (key.includes('health') || key.includes('safety')) return 'health';
+  if (key.includes('energy') || key.includes('rest')) return 'energy';
+  if (key.includes('hunger') || key.includes('thirst')) return 'hunger';
+  if (key.includes('social') || key.includes('comfort') || key.includes('esteem')) return 'mood';
+  return 'neutral';
+}
 
 export const CitizenDetailRoute: React.FC<{ citizenId: string }> = ({ citizenId }) => {
   const { manifest, followedIds, toggleFollow, citizens } = useWorldStore();
@@ -31,15 +41,25 @@ export const CitizenDetailRoute: React.FC<{ citizenId: string }> = ({ citizenId 
         </div>
       )}
 
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{p.name}</h2>
-          <p style={{ margin: '4px 0', color: 'var(--text-secondary)' }}>
-            ID {p.id} · Age {p.age_years} · Category {p.reproductive_category} · Role: {p.job || 'None'} · Hobby: {p.hobby}
-          </p>
-          <p style={{ margin: 0, fontSize: 12 }}>
-            Last decision mode: <code>{p.last_decision_mode}</code> on day {p.last_decision_day}
-          </p>
+      <div className="card citizen-spotlight-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
+          <CitizenPortrait
+            seed={p.appearance_seed}
+            name={p.name}
+            job={p.job}
+            ageYears={p.age_years}
+            category={p.reproductive_category}
+            size={80}
+          />
+          <div>
+            <h2 style={{ margin: 0 }}>{p.name}</h2>
+            <p style={{ margin: '4px 0', color: 'var(--text-secondary)' }}>
+              ID {p.id} · Age {p.age_years} · Category {p.reproductive_category} · Role: {p.job || 'None'} · Hobby: {p.hobby}
+            </p>
+            <p style={{ margin: 0, fontSize: 12 }}>
+              Last decision mode: <code>{p.last_decision_mode}</code> on day {p.last_decision_day}
+            </p>
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="btn-secondary" onClick={() => toggleFollow(p.id)}>
@@ -56,12 +76,16 @@ export const CitizenDetailRoute: React.FC<{ citizenId: string }> = ({ citizenId 
       <div className="grid-3">
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Needs & Health</h3>
-          {Object.entries(detail.needs).map(([k, v]) => (
-            <div key={k} style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>{k.replace('_milli', '')}</span>
-              <strong>{Math.round(v / 10)}%</strong>
-            </div>
-          ))}
+          <div style={{ display: 'grid', gap: 7 }}>
+            {Object.entries(detail.needs).map(([k, v]) => (
+              <StatBar
+                key={k}
+                label={k.replace('_milli', '')}
+                valuePct={v / 10}
+                tone={toneForNeedKey(k)}
+              />
+            ))}
+          </div>
         </div>
 
         <div className="card">

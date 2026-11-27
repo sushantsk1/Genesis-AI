@@ -1,15 +1,15 @@
 :root {
-  --bg-shell: #181a24;
-  --bg-surface: #f7f4ec;
-  --bg-card: #ffffff;
-  --bg-muted: #ebe5d8;
-  --border-subtle: #d6cfc0;
-  --text-primary: #1f2430;
-  --text-secondary: #586074;
-  --text-on-dark: #f2efe9;
-  --accent: #63489c;
-  --accent-hover: #513885;
-  --accent-soft: #ece6f8;
+  --bg-shell: #1b2430;
+  --bg-surface: #f4ebd8;
+  --bg-card: #fdf8eb;
+  --bg-muted: #e7dbc2;
+  --border-subtle: #cfb992;
+  --text-primary: #222632;
+  --text-secondary: #59554b;
+  --text-on-dark: #f7f1e3;
+  --accent: #3d7a4f;
+  --accent-hover: #2d5e3c;
+  --accent-soft: #e0eedc;
   --ok: #2e7d47;
   --warn: #b4690e;
   --danger: #b4323b;
@@ -311,4 +311,233 @@ textarea {
   background: #fbe1e3;
   color: #841e25;
   border: 1px solid #eab3b7;
+}
+
+
+/* ===== Cozy 2D Illustrated Atlas & Parchment Theme Additions ===== */
+.portrait-frame {
+  flex-shrink: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid #8a6d43;
+  background: #dce8cc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 2px 5px rgba(38, 28, 12, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.portrait-frame svg {
+  display: block;
+}
+
+.stat-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stat-bar-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.stat-bar-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: #e2d4b8;
+  border: 1px solid #c3b08b;
+  overflow: hidden;
+}
+
+.stat-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 180ms ease-out;
+}
+
+.stat-tone-health {
+  background: linear-gradient(90deg, #3ea35d, #56c271);
+}
+
+.stat-tone-energy {
+  background: linear-gradient(90deg, #d79628, #f2b749);
+}
+
+.stat-tone-mood {
+  background: linear-gradient(90deg, #4382c8, #63a4eb);
+}
+
+.stat-tone-hunger {
+  background: linear-gradient(90deg, #d1683a, #ea8a54);
+}
+
+.stat-tone-neutral {
+  background: var(--accent);
+}
+
+.card {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  box-shadow: 0 2px 6px rgba(48, 36, 16, 0.08);
+  border-radius: 10px;
+}
+
+.citizen-spotlight-card {
+  background: linear-gradient(180deg, #fffdf5 0%, #f9efd8 100%);
+  border: 1.5px solid #bfa475;
+}
+
+.citizen-spotlight-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.citizen-submeta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.gazette-card {
+  background: linear-gradient(180deg, #fffdf6 0%, #f5e9ce 100%);
+  border: 1.5px solid #c2ab82;
+}
+
+.gazette-masthead {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #6b4e2b;
+  border-bottom: 1px dashed #c8b38e;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.gazette-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.gazette-list li {
+  margin-bottom: 5px;
+}
+
+.day-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e5d6b8;
+  color: #4a3519;
+  margin-right: 4px;
+}
+
+.map-settlement-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(34, 29, 24, 0.88);
+  border: 1.5px solid #d4b479;
+  color: #fff6df;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.map-toolbar {
+  background: rgba(31, 29, 27, 0.88);
+  border: 1px solid #96815b;
+  border-radius: 8px;
+  padding: 5px 7px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+.map-nameplates {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.map-nameplate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(27, 25, 22, 0.84);
+  border: 1px solid rgba(232, 212, 168, 0.65);
+  color: #fdf7e7;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.map-nameplate.is-selected {
+  background: #4e3417;
+  border-color: #ffe066;
+  color: #ffe066;
+}
+
+.nameplate-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+@media (forced-colors: active) {
+  .card,
+  .citizen-spotlight-card,
+  .gazette-card,
+  .map-settlement-banner,
+  .map-nameplate {
+    border: 1px solid CanvasText;
+  }
+  .stat-bar-track {
+    border: 1px solid CanvasText;
+  }
+  .stat-bar-fill {
+    background: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-bar-fill {
+    transition: none;
+  }
+}
+
+.citizen-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

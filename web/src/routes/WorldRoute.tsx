@@ -1,4 +1,6 @@
 import React, { useEffect } from 'react';
+import { CitizenPortrait } from '../components/CitizenPortrait';
+import { StatBar } from '../components/StatBar';
 import { useWorldStore } from '../store/useWorldStore';
 import { WorldCanvas } from '../world/WorldCanvas';
 
@@ -69,6 +71,7 @@ export const WorldRoute: React.FC = () => {
         overlay={mapOverlay}
         onOverlayChange={setMapOverlay}
         selectedCitizenId={selectedCitizenId}
+        settlementName={world.settlements[0]?.name}
         onSelectCitizen={selectCitizen}
         onSelectTile={selectTile}
       />
@@ -96,22 +99,46 @@ export const WorldRoute: React.FC = () => {
         )}
 
         {selectedCitizen ? (
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0 }}>{selectedCitizen.name}</h3>
-              <button type="button" className="btn-secondary" onClick={() => selectCitizen(null)}>
-                Close
-              </button>
+          <div className="card citizen-spotlight-card">
+            <div className="citizen-spotlight-head">
+              <CitizenPortrait
+                seed={selectedCitizen.appearance_seed}
+                name={selectedCitizen.name}
+                job={selectedCitizen.job}
+                ageYears={selectedCitizen.age_years}
+                category={selectedCitizen.reproductive_category}
+                size={64}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div>
+                    <h3 style={{ margin: 0 }}>{selectedCitizen.name}</h3>
+                    <div className="citizen-submeta">
+                      {selectedCitizen.status.toUpperCase()} · Age {selectedCitizen.age_years} ·{' '}
+                      {selectedCitizen.job || 'Unassigned'} · ({selectedCitizen.x}, {selectedCitizen.y})
+                    </div>
+                  </div>
+                  <button type="button" className="btn-secondary" onClick={() => selectCitizen(null)}>
+                    Close
+                  </button>
+                </div>
+              </div>
             </div>
-            <p style={{ margin: '6px 0', color: 'var(--text-secondary)' }}>
-              {selectedCitizen.status.toUpperCase()} · Age {selectedCitizen.age_years} ·{' '}
-              {selectedCitizen.job || 'Unassigned'} · ({selectedCitizen.x}, {selectedCitizen.y})
-            </p>
-            <p style={{ margin: '6px 0' }}>
-              Health: {Math.round(selectedCitizen.health_milli / 10)}% · Satisfaction:{' '}
-              {Math.round(selectedCitizen.life_satisfaction_milli / 10)}%
-            </p>
-            <p style={{ margin: '6px 0', fontSize: 12 }}>
+            <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
+              <StatBar
+                label="Health"
+                valuePct={selectedCitizen.health_milli / 10}
+                tone="health"
+                icon="♥"
+              />
+              <StatBar
+                label="Satisfaction"
+                valuePct={selectedCitizen.life_satisfaction_milli / 10}
+                tone="mood"
+                icon="★"
+              />
+            </div>
+            <p style={{ margin: '8px 0 4px', fontSize: 12, color: 'var(--text-secondary)' }}>
               Last decision mode: <code>{selectedCitizen.last_decision_mode}</code> (day{' '}
               {selectedCitizen.last_decision_day})
             </p>
@@ -136,14 +163,17 @@ export const WorldRoute: React.FC = () => {
           </div>
         )}
 
-        <div className="card">
+        <div className="card gazette-card">
+          <div className="gazette-masthead">
+            {(world.settlements[0]?.name || 'World').toUpperCase()} GAZETTE · DAY {world.day}
+          </div>
           <h3 style={{ margin: '0 0 8px' }}>Top Recorded Events</h3>
           {topEvents.length === 0 ? (
             <p style={{ color: 'var(--text-secondary)', margin: 0 }}>No major events recorded yet.</p>
           ) : (
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
+            <ul className="gazette-list">
               {topEvents.slice(0, 3).map((ev) => (
-                <li key={ev.id} style={{ marginBottom: 6 }}>
+                <li key={ev.id}>
                   <a href={`#/history?event=${ev.id}`}>Day {ev.day}: {ev.headline}</a>
                 </li>
               ))}
@@ -151,12 +181,12 @@ export const WorldRoute: React.FC = () => {
           )}
         </div>
 
-        <div className="card">
+        <div className="card gazette-card">
           <h3 style={{ margin: '0 0 8px' }}>Latest Chronicle</h3>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
+          <ul className="gazette-list" style={{ fontSize: 12 }}>
             {recentEvents.slice(0, 8).map((ev) => (
-              <li key={ev.id} style={{ marginBottom: 4 }}>
-                <strong>D{ev.day}</strong> {ev.headline}
+              <li key={ev.id}>
+                <span className="day-tag">D{ev.day}</span> {ev.headline}
               </li>
             ))}
           </ul>

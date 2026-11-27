@@ -24,6 +24,7 @@ interface WorldCanvasProps {
   overlay: 'terrain' | 'fertility' | 'ownership';
   onOverlayChange?: (overlay: 'terrain' | 'fertility' | 'ownership') => void;
   selectedCitizenId: string | null;
+  settlementName?: string;
   onSelectCitizen: (id: string | null) => void;
   onSelectTile: (pos: { x: number; y: number }) => void;
 }
@@ -81,10 +82,34 @@ function spriteNameForStructure(st: StructureItem): string {
   return st.kind;
 }
 
+const KNOWN_CITIZEN_JOB_SPRITES = new Set([
+  'farmer',
+  'crafter',
+  'trader',
+  'healer',
+  'gatherer',
+  'laborer',
+]);
+
 function spriteNameForCitizen(c: CitizenSummary): string {
   if (c.age_years < 13) return 'citizen_child';
+  if (c.job && KNOWN_CITIZEN_JOB_SPRITES.has(c.job)) {
+    return `citizen_${c.job}`;
+  }
+  if (c.job === 'researcher') return 'citizen_healer';
   return c.reproductive_category === 'A' ? 'citizen_a' : 'citizen_b';
 }
+
+const ACTIVITY_BADGE_MAP: Record<string, { label: string; color: string }> = {
+  CROP_HARVESTED: { label: 'Harvest', color: '#46a05c' },
+  CROP_PLANTED: { label: 'Plant', color: '#5fa850' },
+  STRUCTURE_CREATED: { label: 'Built', color: '#d4862f' },
+  TASK_PROGRESSED: { label: 'Build', color: '#d4862f' },
+  MARKET_ORDER_CREATED: { label: 'Market', color: '#6b53b5' },
+  MARKET_ORDER_FILLED: { label: 'Trade', color: '#8f62d4' },
+  TECH_RESEARCH_PROGRESSED: { label: 'Study', color: '#3977b8' },
+  PROPOSAL_CREATED: { label: 'Talk', color: '#c45b84' },
+};
 
 export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   width,
@@ -97,13 +122,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   overlay,
   onOverlayChange,
   selectedCitizenId,
+  settlementName,
   onSelectCitizen,
   onSelectTile,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const pixiHostRef = useRef<HTMLDivElement>(null);
   const canvas2dRef = useRef<HTMLCanvasElement>(null);
-  const [zoom, setZoom] = useState(1.2);
+  const [zoom, setZoom] = useState(0.95);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [renderMode, setRenderMode] = useState<'pixi' | 'canvas2d'>(() =>
     canUseWebGL() ? 'pixi' : 'canvas2d',
@@ -114,6 +140,26 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
   // Shared loaded sprite atlas for both PixiJS and Canvas2D fallback
   const [atlasAssets, setAtlasAssets] = useState<{ img: HTMLImageElement; data: AtlasData } | null>(null);
+  const tileSize = atlasAssets?.data.tile_size || 32;
+
+  const viewRef = useRef({ zoom, pan, tileSize });
+  viewRef.current = { zoom, pan, tileSize };
+
+  const applyZoom = (nextZoom: number, anchorX?: number, anchorY?: number) => {
+    const { zoom: curZoom, pan: curPan, tileSize: ts } = viewRef.current;
+    const clamped = Math.max(0.35, Math.min(2.5, Number(nextZoom.toFixed(2))));
+    if (clamped === curZoom) return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    const cx = anchorX ?? (rect ? rect.width / 2 : 400);
+    const cy = anchorY ?? (rect ? rect.height / 2 : 270);
+    const worldX = (cx - curPan.x) / (ts * curZoom);
+    const worldY = (cy - curPan.y) / (ts * curZoom);
+    setPan({
+      x: Math.round(cx - worldX * ts * clamped),
+      y: Math.round(cy - worldY * ts * clamped),
+    });
+    setZoom(clamped);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -145,14 +191,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     if (!centeredOnce && structures.length > 0 && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       const s = structures[0];
-      const tilePx = 16 * zoom;
+      const tilePx = tileSize * zoom;
       setPan({
-        x: Math.round((rect.width || 800) / 2 - s.x * tilePx),
-        y: Math.round((rect.height || 540) / 2 - s.y * tilePx),
+        x: Math.round((rect.width || 800) / 2 - (s.x + 0.5) * tilePx),
+        y: Math.round((rect.height || 540) / 2 - (s.y + 0.5) * tilePx),
       });
       setCenteredOnce(true);
     }
-  }, [structures, centeredOnce, zoom]);
+  }, [structures, centeredOnce, zoom, tileSize]);
 
   // Compute citizen replay positions up to replayIndex
   const displayPositions = useMemo(() => {
@@ -171,6 +217,20 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     return pos;
   }, [citizens, activity, replayIndex]);
 
+  // Map recent activity type per citizen for subtle map indicator dots
+  const activityDots = useMemo(() => {
+    const dots = new Map<string, { label: string; color: string }>();
+    const endIdx = activity.length > 0 ? Math.min(activity.length - 1, replayIndex) : -1;
+    const startIdx = Math.max(0, endIdx - 40);
+    for (let i = startIdx; i <= endIdx; i++) {
+      const ev = activity[i];
+      if (!ev?.actor_id) continue;
+      const badge = ACTIVITY_BADGE_MAP[ev.type];
+      if (badge) dots.set(ev.actor_id, badge);
+    }
+    return dots;
+  }, [activity, replayIndex]);
+
   // Latest render params stored in ref for PixiJS ticker without recreating Application
   const sceneStateRef = useRef({
     tiles,
@@ -179,6 +239,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     displayPositions,
     overlay,
     selectedCitizenId,
+    replayIndex,
+    tileSize,
     zoom,
     pan,
     width,
@@ -191,6 +253,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     displayPositions,
     overlay,
     selectedCitizenId,
+    replayIndex,
+    tileSize,
     zoom,
     pan,
     width,
@@ -225,7 +289,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         await app.init({
           width: w,
           height: h,
-          background: '#141e15',
+          background: '#203624',
           antialias: false,
           resolution: window.devicePixelRatio || 1,
           autoDensity: true,
@@ -274,16 +338,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           }
 
           const st = sceneStateRef.current;
+          const ts = st.tileSize;
           worldLayer.position.set(st.pan.x, st.pan.y);
           worldLayer.scale.set(st.zoom);
 
-          const tilePx = 16 * st.zoom;
+          const tilePx = ts * st.zoom;
           const minX = Math.max(0, Math.floor(-st.pan.x / tilePx) - 1);
           const maxX = Math.min(st.width - 1, Math.ceil((cw - st.pan.x) / tilePx) + 1);
           const minY = Math.max(0, Math.floor(-st.pan.y / tilePx) - 1);
           const maxY = Math.min(st.height - 1, Math.ceil((ch - st.pan.y) / tilePx) + 1);
 
-          const key = `${minX},${maxX},${minY},${maxY},${st.overlay},${st.selectedCitizenId},${st.citizens.length},${st.structures.length},${st.tiles.length},${Object.keys(frameTextures).length},${reducedMotion ? 'rm' : 'n'}`;
+          const key = `${minX},${maxX},${minY},${maxY},${st.overlay},${st.selectedCitizenId},${st.replayIndex},${ts},${st.zoom.toFixed(2)},${st.citizens.length},${st.structures.length},${st.tiles.length},${Object.keys(frameTextures).length},${reducedMotion ? 'rm' : 'n'}`;
           if (key === lastRenderKey) return;
           lastRenderKey = key;
 
@@ -297,7 +362,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             const tex = frameTextures[spriteNameForTile(t)] || frameTextures.grass;
             if (tex) {
               const spr = new PIXI.Sprite(tex);
-              spr.position.set(t.x * 16, t.y * 16);
+              spr.position.set(t.x * ts, t.y * ts);
               if (st.overlay === 'fertility') {
                 const g = Math.floor(110 + (t.fertility_milli / 1000) * 145);
                 spr.tint = t.biome === 'river' ? 0x66aaff : (0x60 << 16) | (g << 8) | 0x60;
@@ -308,7 +373,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             } else {
               const gfx = new PIXI.Graphics();
               const col = BIOME_COLORS[t.biome] || '#6ab04c';
-              gfx.rect(t.x * 16, t.y * 16, 16, 16).fill(col);
+              gfx.rect(t.x * ts, t.y * ts, ts, ts).fill(col);
               terrainLayer.addChild(gfx);
             }
           }
@@ -316,14 +381,23 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           for (const s of st.structures) {
             if (s.x < minX || s.x > maxX || s.y < minY || s.y > maxY) continue;
             if (s.kind === 'road' || s.kind === 'bridge') continue;
+            const shadow = new PIXI.Graphics();
+            shadow
+              .ellipse((s.x + 0.5) * ts, (s.y + 0.92) * ts, ts * 0.42, ts * 0.14)
+              .fill({ color: 0x0c190e, alpha: 0.28 });
+            structLayer.addChild(shadow);
+
             const tex = frameTextures[spriteNameForStructure(s)] || frameTextures.hut;
             if (tex) {
               const spr = new PIXI.Sprite(tex);
-              spr.position.set(s.x * 16, s.y * 16);
+              spr.position.set(s.x * ts, s.y * ts);
+              if (s.status !== 'active' && s.status !== 'ruined') {
+                spr.tint = 0xf4d88c;
+              }
               structLayer.addChild(spr);
             } else {
               const gfx = new PIXI.Graphics();
-              gfx.rect(s.x * 16 + 1, s.y * 16 + 1, 14, 14).fill(STRUCT_COLORS[s.kind] || '#7e8898');
+              gfx.rect(s.x * ts + 2, s.y * ts + 2, ts - 4, ts - 4).fill(STRUCT_COLORS[s.kind] || '#7e8898');
               structLayer.addChild(gfx);
             }
           }
@@ -332,18 +406,26 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             if (c.status === 'dead') continue;
             const p = st.displayPositions.get(c.id) || { x: c.x, y: c.y };
             if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue;
+            const shadow = new PIXI.Graphics();
+            shadow
+              .ellipse((p.x + 0.5) * ts, (p.y + 0.9) * ts, ts * 0.28, ts * 0.1)
+              .fill({ color: 0x0c190e, alpha: 0.32 });
+            citizenLayer.addChild(shadow);
+
             const tex = frameTextures[spriteNameForCitizen(c)];
             if (tex) {
               const spr = new PIXI.Sprite(tex);
-              spr.position.set(p.x * 16, p.y * 16);
+              spr.position.set(p.x * ts, p.y * ts);
               citizenLayer.addChild(spr);
             } else {
               const gfx = new PIXI.Graphics();
-              gfx.circle(p.x * 16 + 8, p.y * 16 + 8, 5).fill(c.reproductive_category === 'A' ? '#4a7be0' : '#d65e92');
+              gfx.circle((p.x + 0.5) * ts, (p.y + 0.5) * ts, ts * 0.3).fill(c.reproductive_category === 'A' ? '#4a7be0' : '#d65e92');
               citizenLayer.addChild(gfx);
             }
             if (c.id === st.selectedCitizenId) {
-              highlightGfx.circle(p.x * 16 + 8, p.y * 16 + 8, 9).stroke({ width: 1.5, color: 0xffe066 });
+              highlightGfx
+                .circle((p.x + 0.5) * ts, (p.y + 0.55) * ts, ts * 0.56)
+                .stroke({ width: 2.2, color: 0xffe066 });
             }
           }
         };
@@ -406,10 +488,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       if (!ctx) return;
 
       ctx.imageSmoothingEnabled = false;
-      ctx.fillStyle = '#141e15';
+      ctx.fillStyle = '#203624';
       ctx.fillRect(0, 0, w, h);
 
-      const tilePx = 16 * zoom;
+      const tilePx = tileSize * zoom;
       const minX = Math.max(0, Math.floor(-pan.x / tilePx) - 1);
       const maxX = Math.min(width - 1, Math.ceil((w - pan.x) / tilePx) + 1);
       const minY = Math.max(0, Math.floor(-pan.y / tilePx) - 1);
@@ -448,11 +530,20 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const sx = Math.floor(pan.x + st.x * tilePx);
         const sy = Math.floor(pan.y + st.y * tilePx);
         const sz = Math.max(4, Math.floor(tilePx));
+        ctx.fillStyle = 'rgba(12, 25, 14, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(sx + sz * 0.5, sy + sz * 0.9, sz * 0.42, sz * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
         if (!drawAtlasSprite(spriteNameForStructure(st), sx, sy, sz)) {
           ctx.fillStyle = st.status === 'ruined' ? '#6c6862' : STRUCT_COLORS[st.kind] || '#7e8898';
           ctx.fillRect(sx + 1, sy + 1, sz - 2, sz - 2);
           ctx.strokeStyle = '#241e18';
           ctx.lineWidth = 1;
+          ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
+        }
+        if (st.status !== 'active' && st.status !== 'ruined') {
+          ctx.strokeStyle = '#f2cc6b';
+          ctx.lineWidth = 1.5;
           ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
         }
       }
@@ -464,6 +555,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const sx = Math.floor(pan.x + p.x * tilePx);
         const sy = Math.floor(pan.y + p.y * tilePx);
         const sz = Math.max(6, Math.floor(tilePx));
+        ctx.fillStyle = 'rgba(12, 25, 14, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(sx + sz * 0.5, sy + sz * 0.88, sz * 0.28, sz * 0.1, 0, 0, Math.PI * 2);
+        ctx.fill();
         if (!drawAtlasSprite(spriteNameForCitizen(c), sx, sy, sz)) {
           const cx = Math.floor(pan.x + (p.x + 0.5) * tilePx);
           const cy = Math.floor(pan.y + (p.y + 0.5) * tilePx);
@@ -475,10 +570,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         }
         if (c.id === selectedCitizenId) {
           const cx = Math.floor(pan.x + (p.x + 0.5) * tilePx);
-          const cy = Math.floor(pan.y + (p.y + 0.5) * tilePx);
+          const cy = Math.floor(pan.y + (p.y + 0.55) * tilePx);
           ctx.beginPath();
-          ctx.arc(cx, cy, Math.max(6, Math.floor(tilePx * 0.55)), 0, Math.PI * 2);
-          ctx.lineWidth = 2;
+          ctx.arc(cx, cy, Math.max(6, Math.floor(tilePx * 0.56)), 0, Math.PI * 2);
+          ctx.lineWidth = 2.2;
           ctx.strokeStyle = '#ffe066';
           ctx.stroke();
         }
@@ -496,7 +591,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [renderMode, atlasAssets, tiles, structures, citizens, displayPositions, overlay, selectedCitizenId, zoom, pan, width, height]);
+  }, [renderMode, atlasAssets, tileSize, tiles, structures, citizens, displayPositions, overlay, selectedCitizenId, zoom, pan, width, height]);
 
   // Keyboard pan (WASD / Arrow keys)
   useEffect(() => {
@@ -515,16 +610,19 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   const handleFitWorld = () => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const fitZoom = Math.max(0.5, Math.min(4, Math.min(rect.width / (width * 16), rect.height / (height * 16))));
+    const fitZoom = Math.max(0.35, Math.min(2.5, Math.min(rect.width / (width * tileSize), rect.height / (height * tileSize))));
     setZoom(Number(fitZoom.toFixed(2)));
-    setPan({ x: 0, y: 0 });
+    setPan({
+      x: Math.round((rect.width - width * tileSize * fitZoom) / 2),
+      y: Math.round((rect.height - height * tileSize * fitZoom) / 2),
+    });
   };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (dragging) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const wx = Math.floor((e.clientX - rect.left - pan.x) / (16 * zoom));
-    const wy = Math.floor((e.clientY - rect.top - pan.y) / (16 * zoom));
+    const wx = Math.floor((e.clientX - rect.left - pan.x) / (tileSize * zoom));
+    const wy = Math.floor((e.clientY - rect.top - pan.y) / (tileSize * zoom));
     if (wx < 0 || wy < 0 || wx >= width || wy >= height) return;
 
     const hitCitizen = citizens.find((c) => {
@@ -538,19 +636,58 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     onSelectTile({ x: wx, y: wy });
   };
 
+  const tilePx = tileSize * zoom;
+  const visibleNameplates = useMemo(() => {
+    if (tilePx < 18) return [];
+    const cw = containerRef.current?.clientWidth || 880;
+    const ch = containerRef.current?.clientHeight || 560;
+    const out: Array<{
+      id: string;
+      firstName: string;
+      left: number;
+      top: number;
+      selected: boolean;
+      badge: { label: string; color: string } | undefined;
+    }> = [];
+    for (const c of citizens) {
+      if (c.status === 'dead') continue;
+      const p = displayPositions.get(c.id) || { x: c.x, y: c.y };
+      const left = pan.x + (p.x + 0.5) * tilePx;
+      const top = pan.y + p.y * tilePx - 4;
+      if (left < -40 || left > cw + 40 || top < -24 || top > ch + 24) continue;
+      out.push({
+        id: c.id,
+        firstName: c.name.split(' ')[0] || c.name,
+        left,
+        top,
+        selected: c.id === selectedCitizenId,
+        badge: activityDots.get(c.id),
+      });
+      if (out.length >= 36) break;
+    }
+    return out;
+  }, [citizens, displayPositions, pan, tilePx, selectedCitizenId, activityDots]);
+
   return (
     <div className="map-panel" ref={containerRef} data-render-mode={renderMode}>
+      {settlementName && (
+        <div className="map-settlement-banner" aria-label={`Settlement: ${settlementName}`}>
+          <span className="map-settlement-crest" aria-hidden="true">🏘</span>
+          <span>{settlementName}</span>
+        </div>
+      )}
+
       <div className="map-toolbar">
-        <button type="button" onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))} aria-label="Zoom in">
+        <button type="button" onClick={() => applyZoom(zoom + 0.2)} aria-label="Zoom in">
           +
         </button>
-        <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))} aria-label="Zoom out">
+        <button type="button" onClick={() => applyZoom(zoom - 0.2)} aria-label="Zoom out">
           -
         </button>
         <button type="button" onClick={handleFitWorld}>
           Fit
         </button>
-        <span style={{ fontSize: 11, alignSelf: 'center', color: '#cfd4e6' }}>{zoom.toFixed(2)}x</span>
+        <span style={{ fontSize: 11, alignSelf: 'center', color: '#fdf5df' }}>{zoom.toFixed(2)}x</span>
         <select
           aria-label="Map overlay"
           value={overlay}
@@ -570,8 +707,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         style={{ width: '100%', height: '100%', cursor: dragging ? 'grabbing' : 'grab', position: 'relative' }}
         onWheel={(e) => {
           e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
           const delta = e.deltaY < 0 ? 0.15 : -0.15;
-          setZoom((z) => Math.max(0.5, Math.min(4, Number((z + delta).toFixed(2)))));
+          applyZoom(zoom + delta, e.clientX - rect.left, e.clientY - rect.top);
         }}
         onMouseDown={(e) => {
           setDragging(false);
@@ -598,6 +736,27 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             aria-label="Genesis 2D world map"
             style={{ width: '100%', height: '100%', display: 'block' }}
           />
+        )}
+
+        {visibleNameplates.length > 0 && (
+          <div className="map-nameplates" aria-hidden="true">
+            {visibleNameplates.map((np) => (
+              <div
+                key={np.id}
+                className={`map-nameplate ${np.selected ? 'is-selected' : ''}`}
+                style={{ transform: `translate(${np.left}px, ${np.top}px) translate(-50%, -100%)` }}
+              >
+                {np.badge && (
+                  <span
+                    className="nameplate-dot"
+                    style={{ background: np.badge.color }}
+                    title={np.badge.label}
+                  />
+                )}
+                <span>{np.firstName}</span>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>
