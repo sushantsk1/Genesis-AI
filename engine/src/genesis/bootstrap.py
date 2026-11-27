@@ -200,10 +200,10 @@ def _generate_candidate_map(bundle: GenesisBundle, seed: int) -> tuple[list[dict
     if best_center is None:
         return None
 
-    # Ensure immediate 5x5 settlement plaza is clear passable grass
+    # Ensure immediate 3x3 town crossroads is clear passable grass while keeping surrounding trees
     scx, scy = best_center
-    for oy in range(-2, 3):
-        for ox in range(-2, 3):
+    for oy in range(-1, 2):
+        for ox in range(-1, 2):
             t = tiles[(scx + ox, scy + oy)]
             if t["biome"] != "river":
                 t["biome"] = "grass"
@@ -252,6 +252,113 @@ def _generate_candidate_map(bundle: GenesisBundle, seed: int) -> tuple[list[dict
 
     ordered = [tiles[(x, y)] for y in range(h) for x in range(w)]
     return ordered, best_center
+
+
+def plan_starting_settlement_layout(
+    tile_rows: list[dict[str, Any]],
+    scx: int,
+    scy: int,
+    bundle: GenesisBundle,
+) -> dict[str, Any]:
+    """Compute natural spaced starting layout (roads, civic core, huts, pastures) and prep those tiles."""
+    ss = bundle.world.starting_settlement
+    tile_by_xy = {(t["x"], t["y"]): t for t in tile_rows}
+
+    raw_roads = (
+        [(ox, 0) for ox in range(-6, 7) if ox != 0]
+        + [(0, oy) for oy in range(-6, 7) if oy != 0]
+        + [(-4, -2), (-4, -3), (4, 2), (4, 3), (-4, 2), (-4, 3), (3, -2), (3, -3)]
+    )
+    road_coords: list[tuple[int, int]] = []
+    road_set: set[tuple[int, int]] = set()
+    for ox, oy in raw_roads:
+        rx, ry = scx + ox, scy + oy
+        rt = tile_by_xy.get((rx, ry))
+        if rt and rt["biome"] != "river" and (rx, ry) not in road_set:
+            rt["biome"] = "grass"
+            rt["passable"] = True
+            road_coords.append((rx, ry))
+            road_set.add((rx, ry))
+
+    occupied_buildings: set[tuple[int, int]] = set()
+
+    def claim_lot(dox: int, doy: int, *, require_gap: bool = True, allow_on_road: bool = False) -> tuple[int, int]:
+        tx, ty = scx + dox, scy + doy
+        candidates = [(tx, ty)]
+        for r in range(1, 11):
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    if abs(dx) + abs(dy) == r:
+                        candidates.append((tx + dx, ty + dy))
+
+        def fits(px: int, py: int, check_gap: bool) -> bool:
+            pt = tile_by_xy.get((px, py))
+            if not pt or pt["biome"] == "river":
+                return False
+            if not allow_on_road and (px, py) in road_set:
+                return False
+            if (px, py) in occupied_buildings:
+                return False
+            if check_gap:
+                for bx, by in occupied_buildings:
+                    if abs(bx - px) <= 1 and abs(by - py) <= 1:
+                        return False
+            return True
+
+        chosen: tuple[int, int] | None = None
+        for px, py in candidates:
+            if fits(px, py, require_gap):
+                chosen = (px, py)
+                break
+        if chosen is None:
+            for px, py in candidates:
+                if fits(px, py, False):
+                    chosen = (px, py)
+                    break
+        if chosen is None:
+            chosen = (scx, scy)
+        ct = tile_by_xy[chosen]
+        ct["biome"] = "grass"
+        ct["passable"] = True
+        ct["fertility_milli"] = max(ct["fertility_milli"], 750)
+        occupied_buildings.add(chosen)
+        return chosen
+
+    market_xy = claim_lot(0, 0, require_gap=True, allow_on_road=True)
+    road_set.discard(market_xy)
+    road_coords = [rc for rc in road_coords if rc != market_xy]
+    well_xy = claim_lot(-2, -1)
+    granary_xy = claim_lot(2, -2)
+    communal_xy = claim_lot(-2, 2)
+    workshop_xy = claim_lot(2, 2)
+
+    desired_huts = [
+        (-4, -1), (-4, 1), (4, -1), (4, 1),
+        (-1, -4), (2, -4), (-1, 4), (2, 4),
+        (-6, -2), (6, 2), (-3, -6), (5, -4),
+    ]
+    hut_coords = [claim_lot(ox, oy, require_gap=True) for ox, oy in desired_huts[: ss.shelters]]
+
+    desired_farms = [
+        (-5, -4), (-6, -4), (-5, -5), (-6, -5),
+        (4, 4), (5, 4), (4, 5), (5, 5),
+        (-5, 4), (-6, 4), (-5, 5), (-6, 5),
+    ]
+    farm_coords_list = [claim_lot(ox, oy, require_gap=False) for ox, oy in desired_farms[: ss.farm_plots]]
+    for fx, fy in farm_coords_list:
+        tile_by_xy[(fx, fy)]["fertility_milli"] = max(tile_by_xy[(fx, fy)]["fertility_milli"], 800)
+
+    return {
+        "road_coords": road_coords,
+        "occupied_buildings": occupied_buildings,
+        "market_xy": market_xy,
+        "well_xy": well_xy,
+        "granary_xy": granary_xy,
+        "communal_xy": communal_xy,
+        "workshop_xy": workshop_xy,
+        "hut_coords": hut_coords,
+        "farm_coords_list": farm_coords_list,
+    }
 
 
 def initialize_world(
@@ -322,18 +429,18 @@ def initialize_world(
             (bundle.config_hash, bundle.content.content_hash, bundle.simulation.rules_version),
         )
 
-        # Ensure farm plot tiles are passable grass before inserting tiles
+        # Plan natural spaced village layout with streets, yards, and outer farm fields
         ss = bundle.world.starting_settlement
-        farm_offsets = [
-            (-3, -2), (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2),
-            (3, -2), (-3, 2), (-2, 2), (-1, 2), (0, 2), (1, 2),
-        ]
-        farm_coords = {(scx + ox, scy + oy) for ox, oy in farm_offsets[: ss.farm_plots]}
-        for t in tile_rows:
-            if (t["x"], t["y"]) in farm_coords:
-                t["biome"] = "grass"
-                t["passable"] = True
-                t["fertility_milli"] = max(t["fertility_milli"], 800)
+        layout = plan_starting_settlement_layout(tile_rows, scx, scy, bundle)
+        road_coords = layout["road_coords"]
+        occupied_buildings = layout["occupied_buildings"]
+        market_xy = layout["market_xy"]
+        well_xy = layout["well_xy"]
+        granary_xy = layout["granary_xy"]
+        communal_xy = layout["communal_xy"]
+        workshop_xy = layout["workshop_xy"]
+        hut_coords = layout["hut_coords"]
+        farm_coords_list = layout["farm_coords_list"]
 
         conn.executemany(
             """INSERT INTO tile(
@@ -406,30 +513,35 @@ def initialize_world(
         emit("ACCOUNT_CREATED", {"id": seed_acct, "owner_type": "structure", "owner_id": None, "kind": "normal", "capacity_limits": {"seed": caps.seed_store_units * 1000}})
         emit("ACCOUNT_CREATED", {"id": workshop_acct, "owner_type": "structure", "owner_id": None, "kind": "normal"})
 
-        # Build starting structures around settlement center
+        # Build spaced starting structures around settlement crossroads & lanes
         ss = bundle.world.starting_settlement
         granary_id = ids.next_id("structure")
-        emit("STRUCTURE_CREATED", {"id": granary_id, "kind": "granary", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": scx, "y": scy - 1, "capacity": caps.granary_food_units, "inventory_account_id": granary_acct})
+        emit("STRUCTURE_CREATED", {"id": granary_id, "kind": "granary", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": granary_xy[0], "y": granary_xy[1], "capacity": caps.granary_food_units, "inventory_account_id": granary_acct})
 
         communal_id = ids.next_id("structure")
-        emit("STRUCTURE_CREATED", {"id": communal_id, "kind": "communal_store", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": scx + 1, "y": scy - 1, "capacity": caps.communal_store_food_units, "inventory_account_id": communal_acct})
+        emit("STRUCTURE_CREATED", {"id": communal_id, "kind": "communal_store", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": communal_xy[0], "y": communal_xy[1], "capacity": caps.communal_store_food_units, "inventory_account_id": communal_acct})
 
         well_id = ids.next_id("structure")
-        emit("STRUCTURE_CREATED", {"id": well_id, "kind": "well", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": scx - 1, "y": scy - 1, "capacity": 4, "inventory_account_id": reservoir_acct})
+        emit("STRUCTURE_CREATED", {"id": well_id, "kind": "well", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": well_xy[0], "y": well_xy[1], "capacity": 4, "inventory_account_id": reservoir_acct})
 
         workshop_id = ids.next_id("structure")
-        emit("STRUCTURE_CREATED", {"id": workshop_id, "kind": "workshop", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": scx + 1, "y": scy, "capacity": 4, "inventory_account_id": workshop_acct})
+        emit("STRUCTURE_CREATED", {"id": workshop_id, "kind": "workshop", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": workshop_xy[0], "y": workshop_xy[1], "capacity": 4, "inventory_account_id": workshop_acct})
 
         market_id = ids.next_id("structure")
-        emit("STRUCTURE_CREATED", {"id": market_id, "kind": "market", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": scx, "y": scy, "capacity": 8})
+        emit("STRUCTURE_CREATED", {"id": market_id, "kind": "market", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": market_xy[0], "y": market_xy[1], "capacity": 8})
 
-        # 10 Shelters (huts) placed on passable tiles around center
+        for rx, ry in road_coords:
+            if (rx, ry) in occupied_buildings:
+                continue
+            rid = ids.next_id("structure")
+            emit("STRUCTURE_CREATED", {"id": rid, "kind": "road", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": rx, "y": ry, "capacity": 1})
+
+        # Shelters (huts) placed on spaced cottage lots along roads & outskirts
         hut_ids: list[str] = []
-        hut_offsets = [(-2, -1), (-2, 0), (-2, 1), (-1, 1), (0, 1), (1, 1), (2, 1), (2, 0), (2, -1), (-1, 0)]
-        for ox, oy in hut_offsets[: ss.shelters]:
+        for hx, hy in hut_coords:
             hid = ids.next_id("structure")
             hut_ids.append(hid)
-            emit("STRUCTURE_CREATED", {"id": hid, "kind": "hut", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": scx + ox, "y": scy + oy, "capacity": 4})
+            emit("STRUCTURE_CREATED", {"id": hid, "kind": "hut", "owner_account_id": settlement_public_acct, "settlement_id": settlement_id, "x": hx, "y": hy, "capacity": 4})
 
         # 12 Farm plots placed nearby with staggered initial crops (0..6 growth units)
         # (farm tile grass/fertility already prepared before tile insert for deterministic replay)
@@ -532,8 +644,8 @@ def initialize_world(
             for sk in SKILL_IDS:
                 skills[sk] = rng_founders.rand_range(20, 55) if sk == primary_skill else rng_founders.rand_range(5, 20)
 
-            sx = scx + rng_founders.rand_range(-1, 1)
-            sy = scy + rng_founders.rand_range(-1, 1)
+            home_xy = hut_coords[hh_idx % len(hut_coords)]
+            sx, sy = home_xy[0], home_xy[1]
             emit(
                 "CITIZEN_CREATED",
                 {
@@ -584,9 +696,9 @@ def initialize_world(
                 "deadline_day": 90,
             }, actor_id=cid)
 
-        # Create 12 farm plots with staggered initial crops (0..6 growth units) per §25.1
+        # Create 12 farm plots in separated outer pastures with staggered initial crops (0..6 growth units) per §25.1
         farmers = [fid for idx, fid in enumerate(founder_ids) if aptitudes[idx % len(aptitudes)] == "farmer"]
-        for idx, (ox, oy) in enumerate(farm_offsets[: ss.farm_plots]):
+        for idx, (fx, fy) in enumerate(farm_coords_list):
             pid = ids.next_id("structure")
             owner_cid = farmers[idx % len(farmers)] if farmers else founder_ids[idx % len(founder_ids)]
             emit("STRUCTURE_CREATED", {
@@ -594,8 +706,8 @@ def initialize_world(
                 "kind": "farm_plot",
                 "owner_account_id": settlement_public_acct,
                 "settlement_id": settlement_id,
-                "x": scx + ox,
-                "y": scy + oy,
+                "x": fx,
+                "y": fy,
                 "capacity": 2,
             })
             stagger = idx % 7

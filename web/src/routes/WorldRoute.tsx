@@ -4,6 +4,31 @@ import { StatBar } from '../components/StatBar';
 import { useWorldStore } from '../store/useWorldStore';
 import { WorldCanvas } from '../world/WorldCanvas';
 
+const TELEMETRY_EVENT_TYPES = new Set([
+  'DAILY_METRICS_RECORDED',
+  'WORLD_CLOCK_UPDATED',
+  'LEDGER_BATCH_TRANSFER',
+  'INTENT_PROPOSED',
+  'PLAN_CREATED',
+  'PLAN_STATUS_CHANGED',
+  'GOAL_CREATED',
+  'GOAL_REASSESSMENT_BATCH',
+  'ACCOUNT_CREATED',
+  'CITIZEN_NEEDS_BATCH_UPDATED',
+  'CITIZEN_EMOTION_BATCH_UPDATED',
+  'ROUTINE_ACTIONS_BATCH',
+  'STRUCTURE_CONDITION_BATCH_UPDATED',
+  'CROP_PROGRESSED_BATCH',
+  'CITIZEN_SLEEP_BATCH',
+  'SPOILAGE_CARRY_BATCH_UPDATED',
+  'RELATIONSHIP_BATCH_UPDATED',
+  'TILE_ENVIRONMENT_BATCH_UPDATED',
+  'ACTION_PREFERENCE_BATCH_UPDATED',
+  'CITIZEN_RATION_BATCH',
+  'SKILL_XP_GAINED',
+  'MEMORY_ADDED',
+]);
+
 export const WorldRoute: React.FC = () => {
   const {
     world,
@@ -58,6 +83,16 @@ export const WorldRoute: React.FC = () => {
     ? world.structures.filter((s) => s.x === selectedTile.x && s.y === selectedTile.y)
     : [];
 
+  const storyTopEvents = (() => {
+    const filtered = topEvents.filter((ev) => !TELEMETRY_EVENT_TYPES.has(ev.type));
+    return filtered.length > 0 ? filtered : topEvents;
+  })();
+
+  const storyRecentEvents = (() => {
+    const filtered = recentEvents.filter((ev) => !TELEMETRY_EVENT_TYPES.has(ev.type));
+    return filtered.length > 0 ? filtered : recentEvents;
+  })();
+
   return (
     <div className="world-layout">
       <WorldCanvas
@@ -68,9 +103,11 @@ export const WorldRoute: React.FC = () => {
         citizens={citizens}
         activity={activity}
         replayIndex={replayIndex}
+        replayPlaying={replayPlaying}
         overlay={mapOverlay}
         onOverlayChange={setMapOverlay}
         selectedCitizenId={selectedCitizenId}
+        selectedTile={selectedTile}
         settlementName={world.settlements[0]?.name}
         onSelectCitizen={selectCitizen}
         onSelectTile={selectTile}
@@ -168,11 +205,11 @@ export const WorldRoute: React.FC = () => {
             {(world.settlements[0]?.name || 'World').toUpperCase()} GAZETTE · DAY {world.day}
           </div>
           <h3 style={{ margin: '0 0 8px' }}>Top Recorded Events</h3>
-          {topEvents.length === 0 ? (
+          {storyTopEvents.length === 0 ? (
             <p style={{ color: 'var(--text-secondary)', margin: 0 }}>No major events recorded yet.</p>
           ) : (
             <ul className="gazette-list">
-              {topEvents.slice(0, 3).map((ev) => (
+              {storyTopEvents.slice(0, 3).map((ev) => (
                 <li key={ev.id}>
                   <a href={`#/history?event=${ev.id}`}>Day {ev.day}: {ev.headline}</a>
                 </li>
@@ -184,7 +221,7 @@ export const WorldRoute: React.FC = () => {
         <div className="card gazette-card">
           <h3 style={{ margin: '0 0 8px' }}>Latest Chronicle</h3>
           <ul className="gazette-list" style={{ fontSize: 12 }}>
-            {recentEvents.slice(0, 8).map((ev) => (
+            {storyRecentEvents.slice(0, 8).map((ev) => (
               <li key={ev.id}>
                 <span className="day-tag">D{ev.day}</span> {ev.headline}
               </li>

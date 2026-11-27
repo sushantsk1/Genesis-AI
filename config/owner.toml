@@ -1,8 +1,8 @@
 # Owner & deployment configuration.
 # Set owner_github_user_id to the repository owner's immutable numeric GitHub user ID before enabling live GitHub issue commands.
-owner_github_user_id = 0
-owner_github_username = ""
-repository = ""
+owner_github_user_id = 83342285
+owner_github_username = "sushantsk1"
+repository = "sushantsk1/Genesis-AI"
 state_branch = "world-state"
 source_branch = "main"
 github_actions_schedule_approved = false

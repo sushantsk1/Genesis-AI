@@ -9,7 +9,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from genesis.bootstrap import SOURCE_SINK_ACCOUNTS, _generate_candidate_map
+from genesis.bootstrap import (
+    SOURCE_SINK_ACCOUNTS,
+    _generate_candidate_map,
+    plan_starting_settlement_layout,
+)
 from genesis.clock import ClockState
 from genesis.cognition.budget import QuotaStore, _utc_day_str
 from genesis.cognition.nvidia import NvidiaAdapter
@@ -275,17 +279,7 @@ def verify_replay_to_day(
     if generated is None:
         raise ValueError(f"Failed deterministic terrain generation for seed {seed}")
     tile_rows, _ = generated
-    ss = bundle.world.starting_settlement
-    farm_offsets = [
-        (-3, -2), (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2),
-        (3, -2), (-3, 2), (-2, 2), (-1, 2), (0, 2), (1, 2),
-    ]
-    farm_coords = {(scx + ox, scy + oy) for ox, oy in farm_offsets[: ss.farm_plots]}
-    for t in tile_rows:
-        if (t["x"], t["y"]) in farm_coords:
-            t["biome"] = "grass"
-            t["passable"] = True
-            t["fertility_milli"] = max(t["fertility_milli"], 800)
+    plan_starting_settlement_layout(tile_rows, scx, scy, bundle)
 
     if tmp_db_path.exists():
         tmp_db_path.unlink()

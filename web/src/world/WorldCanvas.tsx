@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivityEvent, CitizenSummary, StructureItem, TileChunkItem } from '../types/genesis';
-
-interface AtlasFrame {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-interface AtlasData {
-  tile_size: number;
-  frames: Record<string, AtlasFrame>;
-}
+import {
+  drawIsoCitizen,
+  drawIsoMountain,
+  drawIsoStructure,
+  drawIsoTerrainTile,
+  drawIsoTree,
+  ISO_TH,
+  ISO_TW,
+  isoProject,
+  isoUnproject,
+  makeCanvas2DPainter,
+  type IsoPainter,
+} from './isoDraw';
 
 interface WorldCanvasProps {
   width: number;
@@ -21,9 +22,11 @@ interface WorldCanvasProps {
   citizens: CitizenSummary[];
   activity: ActivityEvent[];
   replayIndex: number;
+  replayPlaying?: boolean;
   overlay: 'terrain' | 'fertility' | 'ownership';
   onOverlayChange?: (overlay: 'terrain' | 'fertility' | 'ownership') => void;
   selectedCitizenId: string | null;
+  selectedTile?: { x: number; y: number } | null;
   settlementName?: string;
   onSelectCitizen: (id: string | null) => void;
   onSelectTile: (pos: { x: number; y: number }) => void;
@@ -35,28 +38,15 @@ declare global {
   }
 }
 
-const BIOME_COLORS: Record<string, string> = {
-  grass: '#6ab04c',
-  forest: '#488a40',
-  hill: '#869e5e',
-  mountain: '#686870',
-  river: '#3884ce',
-  lake: '#3884ce',
-  coast: '#dac68a',
-};
-
-const STRUCT_COLORS: Record<string, string> = {
-  hut: '#c45e42',
-  farm_plot: '#e2b83e',
-  well: '#4ba3e3',
-  granary: '#c0985e',
-  communal_store: '#a87d48',
-  workshop: '#8a5a4a',
-  market: '#ba445c',
-  road: '#b09470',
-  bridge: '#9c7048',
-  school: '#5276b0',
-  clinic: '#d64e56',
+const ACTIVITY_BADGE_MAP: Record<string, { label: string; color: string }> = {
+  CROP_HARVESTED: { label: 'Harvest', color: '#46a05c' },
+  CROP_PLANTED: { label: 'Plant', color: '#5fa850' },
+  STRUCTURE_CREATED: { label: 'Built', color: '#d4862f' },
+  TASK_PROGRESSED: { label: 'Build', color: '#d4862f' },
+  MARKET_ORDER_CREATED: { label: 'Market', color: '#6b53b5' },
+  MARKET_ORDER_FILLED: { label: 'Trade', color: '#8f62d4' },
+  TECH_RESEARCH_PROGRESSED: { label: 'Study', color: '#3977b8' },
+  PROPOSAL_CREATED: { label: 'Talk', color: '#c45b84' },
 };
 
 function canUseWebGL(): boolean {
@@ -71,45 +61,66 @@ function canUseWebGL(): boolean {
   }
 }
 
-function spriteNameForTile(t: TileChunkItem): string {
-  if (t.has_bridge) return 'bridge';
-  if (t.has_road) return 'road';
-  return t.biome || 'grass';
+function makePixiPainter(gfx: import('pixi.js').Graphics): IsoPainter {
+  return {
+    poly(pts, fill, alpha = 1) {
+      gfx.poly(pts).fill({ color: fill, alpha });
+    },
+    polyStroke(pts, color, width = 1.5, alpha = 1) {
+      gfx.poly(pts).stroke({ color, width, alpha });
+    },
+    ellipse(cx, cy, rx, ry, fill, alpha = 1) {
+      gfx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry)).fill({ color: fill, alpha });
+    },
+    circle(cx, cy, r, fill, alpha = 1) {
+      gfx.circle(cx, cy, Math.max(0.5, r)).fill({ color: fill, alpha });
+    },
+    rect(x, y, w, h, fill) {
+      gfx.rect(x, y, w, h).fill(fill);
+    },
+    roundRect(x, y, w, h, r, fill) {
+      gfx.roundRect(x, y, w, h, r).fill(fill);
+    },
+    line(pts, color, width = 1, alpha = 1) {
+      if (pts.length < 4) return;
+      gfx.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) gfx.lineTo(pts[i], pts[i + 1]);
+      gfx.stroke({ color, width, alpha });
+    },
+  };
 }
 
-function spriteNameForStructure(st: StructureItem): string {
-  if (st.status === 'ruined') return 'ruin';
-  return st.kind;
-}
-
-const KNOWN_CITIZEN_JOB_SPRITES = new Set([
-  'farmer',
-  'crafter',
-  'trader',
-  'healer',
-  'gatherer',
-  'laborer',
-]);
-
-function spriteNameForCitizen(c: CitizenSummary): string {
-  if (c.age_years < 13) return 'citizen_child';
-  if (c.job && KNOWN_CITIZEN_JOB_SPRITES.has(c.job)) {
-    return `citizen_${c.job}`;
+function visibleIsoGridBounds(
+  cw: number,
+  ch: number,
+  pan: { x: number; y: number },
+  zoom: number,
+  width: number,
+  height: number,
+): { minX: number; maxX: number; minY: number; maxY: number } {
+  const corners = [
+    isoUnproject((0 - pan.x) / zoom, (0 - pan.y) / zoom),
+    isoUnproject((cw - pan.x) / zoom, (0 - pan.y) / zoom),
+    isoUnproject((0 - pan.x) / zoom, (ch - pan.y) / zoom),
+    isoUnproject((cw - pan.x) / zoom, (ch - pan.y) / zoom),
+  ];
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  for (const c of corners) {
+    if (c.gx < minX) minX = c.gx;
+    if (c.gx > maxX) maxX = c.gx;
+    if (c.gy < minY) minY = c.gy;
+    if (c.gy > maxY) maxY = c.gy;
   }
-  if (c.job === 'researcher') return 'citizen_healer';
-  return c.reproductive_category === 'A' ? 'citizen_a' : 'citizen_b';
+  return {
+    minX: Math.max(0, minX - 3),
+    maxX: Math.min(width - 1, maxX + 3),
+    minY: Math.max(0, minY - 3),
+    maxY: Math.min(height - 1, maxY + 3),
+  };
 }
-
-const ACTIVITY_BADGE_MAP: Record<string, { label: string; color: string }> = {
-  CROP_HARVESTED: { label: 'Harvest', color: '#46a05c' },
-  CROP_PLANTED: { label: 'Plant', color: '#5fa850' },
-  STRUCTURE_CREATED: { label: 'Built', color: '#d4862f' },
-  TASK_PROGRESSED: { label: 'Build', color: '#d4862f' },
-  MARKET_ORDER_CREATED: { label: 'Market', color: '#6b53b5' },
-  MARKET_ORDER_FILLED: { label: 'Trade', color: '#8f62d4' },
-  TECH_RESEARCH_PROGRESSED: { label: 'Study', color: '#3977b8' },
-  PROPOSAL_CREATED: { label: 'Talk', color: '#c45b84' },
-};
 
 export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   width,
@@ -119,9 +130,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   citizens,
   activity,
   replayIndex,
+  replayPlaying = false,
   overlay,
   onOverlayChange,
   selectedCitizenId,
+  selectedTile = null,
   settlementName,
   onSelectCitizen,
   onSelectTile,
@@ -129,7 +142,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const pixiHostRef = useRef<HTMLDivElement>(null);
   const canvas2dRef = useRef<HTMLCanvasElement>(null);
-  const [zoom, setZoom] = useState(0.95);
+  const [zoom, setZoom] = useState(1.3);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [renderMode, setRenderMode] = useState<'pixi' | 'canvas2d'>(() =>
     canUseWebGL() ? 'pixi' : 'canvas2d',
@@ -138,86 +151,68 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   const dragStartRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const [centeredOnce, setCenteredOnce] = useState(false);
 
-  // Shared loaded sprite atlas for both PixiJS and Canvas2D fallback
-  const [atlasAssets, setAtlasAssets] = useState<{ img: HTMLImageElement; data: AtlasData } | null>(null);
-  const tileSize = atlasAssets?.data.tile_size || 32;
-
-  const viewRef = useRef({ zoom, pan, tileSize });
-  viewRef.current = { zoom, pan, tileSize };
+  const viewRef = useRef({ zoom, pan });
+  viewRef.current = { zoom, pan };
 
   const applyZoom = (nextZoom: number, anchorX?: number, anchorY?: number) => {
-    const { zoom: curZoom, pan: curPan, tileSize: ts } = viewRef.current;
-    const clamped = Math.max(0.35, Math.min(2.5, Number(nextZoom.toFixed(2))));
+    const { zoom: curZoom, pan: curPan } = viewRef.current;
+    const clamped = Math.max(0.35, Math.min(2.4, Number(nextZoom.toFixed(2))));
     if (clamped === curZoom) return;
     const rect = containerRef.current?.getBoundingClientRect();
-    const cx = anchorX ?? (rect ? rect.width / 2 : 400);
-    const cy = anchorY ?? (rect ? rect.height / 2 : 270);
-    const worldX = (cx - curPan.x) / (ts * curZoom);
-    const worldY = (cy - curPan.y) / (ts * curZoom);
+    const cx = anchorX ?? (rect ? rect.width / 2 : 440);
+    const cy = anchorY ?? (rect ? rect.height / 2 : 280);
+    const ratio = clamped / curZoom;
     setPan({
-      x: Math.round(cx - worldX * ts * clamped),
-      y: Math.round(cy - worldY * ts * clamped),
+      x: Math.round(cx - (cx - curPan.x) * ratio),
+      y: Math.round(cy - (cy - curPan.y) * ratio),
     });
     setZoom(clamped);
   };
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const resp = await fetch('./assets/atlas.json');
-        if (!resp.ok) return;
-        const data = (await resp.json()) as AtlasData;
-        const img = new Image();
-        img.src = './assets/atlas.png';
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error('atlas_image_load_failed'));
-        });
-        if (!cancelled) {
-          setAtlasAssets({ img, data });
-        }
-      } catch {
-        // Fallback solid palette remains active
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Spatial tile lookup for road seamless blending & isometric diagonal painting
+  const tileLookup = useMemo(() => {
+    const map = new Map<string, TileChunkItem>();
+    for (const t of tiles) {
+      map.set(`${t.x},${t.y}`, t);
+    }
+    return map;
+  }, [tiles]);
 
-  // Center on settlement on first load
+  // Center tightly on settlement core on initial load
   useEffect(() => {
     if (!centeredOnce && structures.length > 0 && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       const s = structures[0];
-      const tilePx = tileSize * zoom;
+      const p = isoProject(s.x, s.y);
       setPan({
-        x: Math.round((rect.width || 800) / 2 - (s.x + 0.5) * tilePx),
-        y: Math.round((rect.height || 540) / 2 - (s.y + 0.5) * tilePx),
+        x: Math.round((rect.width || 880) / 2 - p.x * zoom),
+        y: Math.round((rect.height || 560) / 2 - p.y * zoom),
       });
       setCenteredOnce(true);
     }
-  }, [structures, centeredOnce, zoom, tileSize]);
+  }, [structures, centeredOnce, zoom]);
 
   // Compute citizen replay positions up to replayIndex
   const displayPositions = useMemo(() => {
-    const pos = new Map<string, { x: number; y: number }>();
+    const pos = new Map<string, { x: number; y: number; moving: boolean }>();
     for (const c of citizens) {
-      pos.set(c.id, { x: c.x, y: c.y });
+      pos.set(c.id, { x: c.x, y: c.y, moving: false });
     }
     if (activity.length > 0 && replayIndex < activity.length - 1) {
       for (let i = 0; i <= replayIndex && i < activity.length; i++) {
         const ev = activity[i];
         if (ev.actor_id && ev.type === 'CITIZEN_MOVED' && ev.tile) {
-          pos.set(ev.actor_id, { x: ev.tile[0], y: ev.tile[1] });
+          pos.set(ev.actor_id, {
+            x: ev.tile[0],
+            y: ev.tile[1],
+            moving: replayPlaying && i >= replayIndex - 2,
+          });
         }
       }
     }
     return pos;
-  }, [citizens, activity, replayIndex]);
+  }, [citizens, activity, replayIndex, replayPlaying]);
 
-  // Map recent activity type per citizen for subtle map indicator dots
   const activityDots = useMemo(() => {
     const dots = new Map<string, { label: string; color: string }>();
     const endIdx = activity.length > 0 ? Math.min(activity.length - 1, replayIndex) : -1;
@@ -231,16 +226,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     return dots;
   }, [activity, replayIndex]);
 
-  // Latest render params stored in ref for PixiJS ticker without recreating Application
   const sceneStateRef = useRef({
     tiles,
+    tileLookup,
     structures,
     citizens,
     displayPositions,
     overlay,
     selectedCitizenId,
+    selectedTile,
     replayIndex,
-    tileSize,
+    replayPlaying,
     zoom,
     pan,
     width,
@@ -248,20 +244,22 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   });
   sceneStateRef.current = {
     tiles,
+    tileLookup,
     structures,
     citizens,
     displayPositions,
     overlay,
     selectedCitizenId,
+    selectedTile,
     replayIndex,
-    tileSize,
+    replayPlaying,
     zoom,
     pan,
     width,
     height,
   };
 
-  // Primary PixiJS WebGL renderer with nearest-neighbor atlas blitting & clean disposal
+  // Primary PixiJS WebGL calm isometric vector renderer (0% idle redraw cost)
   useEffect(() => {
     if (renderMode !== 'pixi') return;
     const host = pixiHostRef.current;
@@ -271,7 +269,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     let disposed = false;
     let pixiApp: import('pixi.js').Application | null = null;
     let onVisibility: (() => void) | null = null;
-    let frameTextures: Record<string, import('pixi.js').Texture> = {};
 
     (async () => {
       try {
@@ -282,16 +279,15 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const PIXI = await import('pixi.js');
         if (disposed) return;
 
-        PIXI.TextureStyle.defaultOptions.scaleMode = 'nearest';
-        const w = container.clientWidth || 800;
-        const h = container.clientHeight || 540;
+        const w = container.clientWidth || 880;
+        const h = container.clientHeight || 560;
         const app = new PIXI.Application();
         await app.init({
           width: w,
           height: h,
-          background: '#203624',
-          antialias: false,
-          resolution: window.devicePixelRatio || 1,
+          background: 0x243934,
+          antialias: true,
+          resolution: Math.min(window.devicePixelRatio || 1, 2),
           autoDensity: true,
           preference: 'webgl',
         });
@@ -308,136 +304,127 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         host.innerHTML = '';
         host.appendChild(app.canvas);
 
-        if (atlasAssets) {
-          const baseTex = PIXI.Texture.from(atlasAssets.img);
-          for (const [fname, f] of Object.entries(atlasAssets.data.frames)) {
-            frameTextures[fname] = new PIXI.Texture({
-              source: baseTex.source,
-              frame: new PIXI.Rectangle(f.x, f.y, f.w, f.h),
-            });
-          }
-        }
-
         const worldLayer = new PIXI.Container();
-        const terrainLayer = new PIXI.Container();
-        const structLayer = new PIXI.Container();
-        const citizenLayer = new PIXI.Container();
-        const highlightGfx = new PIXI.Graphics();
-        worldLayer.addChild(terrainLayer, structLayer, citizenLayer, highlightGfx);
+        const terrainGfx = new PIXI.Graphics();
+        const objectGfx = new PIXI.Graphics();
+        worldLayer.addChild(terrainGfx, objectGfx);
         app.stage.addChild(worldLayer);
+
+        const terrainPainter = makePixiPainter(terrainGfx);
+        const objectPainter = makePixiPainter(objectGfx);
 
         const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
         let lastRenderKey = '';
+        let animClock = 0;
 
-        const renderScene = () => {
+        const renderScene = (deltaSeconds: number) => {
           if (disposed || document.hidden || !pixiApp) return;
-          const cw = container.clientWidth || 800;
-          const ch = container.clientHeight || 540;
+          const cw = container.clientWidth || 880;
+          const ch = container.clientHeight || 560;
           if (app.renderer.width !== cw || app.renderer.height !== ch) {
             app.renderer.resize(cw, ch);
           }
 
           const st = sceneStateRef.current;
-          const ts = st.tileSize;
           worldLayer.position.set(st.pan.x, st.pan.y);
           worldLayer.scale.set(st.zoom);
 
-          const tilePx = ts * st.zoom;
-          const minX = Math.max(0, Math.floor(-st.pan.x / tilePx) - 1);
-          const maxX = Math.min(st.width - 1, Math.ceil((cw - st.pan.x) / tilePx) + 1);
-          const minY = Math.max(0, Math.floor(-st.pan.y / tilePx) - 1);
-          const maxY = Math.min(st.height - 1, Math.ceil((ch - st.pan.y) / tilePx) + 1);
+          const bounds = visibleIsoGridBounds(cw, ch, st.pan, st.zoom, st.width, st.height);
+          const isAnimating = !reducedMotion && st.replayPlaying;
+          if (isAnimating) animClock += deltaSeconds;
 
-          const key = `${minX},${maxX},${minY},${maxY},${st.overlay},${st.selectedCitizenId},${st.replayIndex},${ts},${st.zoom.toFixed(2)},${st.citizens.length},${st.structures.length},${st.tiles.length},${Object.keys(frameTextures).length},${reducedMotion ? 'rm' : 'n'}`;
+          const key = `${bounds.minX},${bounds.maxX},${bounds.minY},${bounds.maxY},${st.overlay},${st.selectedCitizenId},${st.selectedTile?.x ?? -1},${st.selectedTile?.y ?? -1},${st.replayIndex},${st.zoom.toFixed(2)},${st.citizens.length},${st.structures.length},${st.tiles.length},${isAnimating ? Math.floor(animClock * 15) : 'calm'}`;
           if (key === lastRenderKey) return;
           lastRenderKey = key;
 
-          terrainLayer.removeChildren();
-          structLayer.removeChildren();
-          citizenLayer.removeChildren();
-          highlightGfx.clear();
+          terrainGfx.clear();
+          objectGfx.clear();
 
-          for (const t of st.tiles) {
-            if (t.x < minX || t.x > maxX || t.y < minY || t.y > maxY) continue;
-            const tex = frameTextures[spriteNameForTile(t)] || frameTextures.grass;
-            if (tex) {
-              const spr = new PIXI.Sprite(tex);
-              spr.position.set(t.x * ts, t.y * ts);
-              if (st.overlay === 'fertility') {
-                const g = Math.floor(110 + (t.fertility_milli / 1000) * 145);
-                spr.tint = t.biome === 'river' ? 0x66aaff : (0x60 << 16) | (g << 8) | 0x60;
-              } else if (st.overlay === 'ownership') {
-                spr.tint = t.owner_id ? 0xb484ec : t.settlement_id ? 0x9ad484 : 0xffffff;
+          const structTiles = new Set<string>();
+          for (const s of st.structures) {
+            if (s.kind !== 'road' && s.kind !== 'bridge') structTiles.add(`${s.x},${s.y}`);
+          }
+
+          // Painter's diagonal order for seamless isometric ground tiles
+          const objects: Array<{ sortY: number; draw: () => void }> = [];
+          for (let sum = bounds.minX + bounds.minY; sum <= bounds.maxX + bounds.maxY; sum++) {
+            for (let gx = bounds.minX; gx <= bounds.maxX; gx++) {
+              const gy = sum - gx;
+              if (gy < bounds.minY || gy > bounds.maxY) continue;
+              const t = st.tileLookup.get(`${gx},${gy}`);
+              if (!t) continue;
+              drawIsoTerrainTile(terrainPainter, t, st.overlay, {
+                n: st.tileLookup.get(`${gx},${gy - 1}`),
+                s: st.tileLookup.get(`${gx},${gy + 1}`),
+                e: st.tileLookup.get(`${gx + 1},${gy}`),
+                w: st.tileLookup.get(`${gx - 1},${gy}`),
+                ne: st.tileLookup.get(`${gx + 1},${gy - 1}`),
+                nw: st.tileLookup.get(`${gx - 1},${gy - 1}`),
+                se: st.tileLookup.get(`${gx + 1},${gy + 1}`),
+                sw: st.tileLookup.get(`${gx - 1},${gy + 1}`),
+              });
+              if (st.overlay === 'terrain' && !structTiles.has(`${gx},${gy}`)) {
+                if (t.biome === 'forest') {
+                  objects.push({ sortY: isoProject(gx, gy).y, draw: () => drawIsoTree(objectPainter, gx, gy) });
+                } else if (t.biome === 'mountain') {
+                  objects.push({ sortY: isoProject(gx, gy).y, draw: () => drawIsoMountain(objectPainter, gx, gy) });
+                }
               }
-              terrainLayer.addChild(spr);
-            } else {
-              const gfx = new PIXI.Graphics();
-              const col = BIOME_COLORS[t.biome] || '#6ab04c';
-              gfx.rect(t.x * ts, t.y * ts, ts, ts).fill(col);
-              terrainLayer.addChild(gfx);
             }
           }
 
-          for (const s of st.structures) {
-            if (s.x < minX || s.x > maxX || s.y < minY || s.y > maxY) continue;
-            if (s.kind === 'road' || s.kind === 'bridge') continue;
-            const shadow = new PIXI.Graphics();
-            shadow
-              .ellipse((s.x + 0.5) * ts, (s.y + 0.92) * ts, ts * 0.42, ts * 0.14)
-              .fill({ color: 0x0c190e, alpha: 0.28 });
-            structLayer.addChild(shadow);
+          if (st.selectedTile) {
+            const sp = isoProject(st.selectedTile.x, st.selectedTile.y);
+            terrainPainter.polyStroke(
+              [sp.x, sp.y - ISO_TH / 2, sp.x + ISO_TW / 2, sp.y, sp.x, sp.y + ISO_TH / 2, sp.x - ISO_TW / 2, sp.y],
+              0xfff099,
+              2,
+              0.9,
+            );
+          }
 
-            const tex = frameTextures[spriteNameForStructure(s)] || frameTextures.hut;
-            if (tex) {
-              const spr = new PIXI.Sprite(tex);
-              spr.position.set(s.x * ts, s.y * ts);
-              if (s.status !== 'active' && s.status !== 'ruined') {
-                spr.tint = 0xf4d88c;
-              }
-              structLayer.addChild(spr);
-            } else {
-              const gfx = new PIXI.Graphics();
-              gfx.rect(s.x * ts + 2, s.y * ts + 2, ts - 4, ts - 4).fill(STRUCT_COLORS[s.kind] || '#7e8898');
-              structLayer.addChild(gfx);
-            }
+          for (const s of st.structures) {
+            if (s.x < bounds.minX || s.x > bounds.maxX || s.y < bounds.minY || s.y > bounds.maxY) continue;
+            if (s.kind === 'road' || s.kind === 'bridge') continue;
+            objects.push({
+              sortY: isoProject(s.x, s.y).y + 0.2,
+              draw: () => drawIsoStructure(objectPainter, s),
+            });
           }
 
           for (const c of st.citizens) {
             if (c.status === 'dead') continue;
-            const p = st.displayPositions.get(c.id) || { x: c.x, y: c.y };
-            if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue;
-            const shadow = new PIXI.Graphics();
-            shadow
-              .ellipse((p.x + 0.5) * ts, (p.y + 0.9) * ts, ts * 0.28, ts * 0.1)
-              .fill({ color: 0x0c190e, alpha: 0.32 });
-            citizenLayer.addChild(shadow);
+            const p = st.displayPositions.get(c.id) || { x: c.x, y: c.y, moving: false };
+            if (p.x < bounds.minX || p.x > bounds.maxX || p.y < bounds.minY || p.y > bounds.maxY) continue;
+            objects.push({
+              sortY: isoProject(p.x, p.y).y + 0.5,
+              draw: () =>
+                drawIsoCitizen(
+                  objectPainter,
+                  c,
+                  p.x,
+                  p.y,
+                  !reducedMotion && p.moving,
+                  animClock,
+                  c.id === st.selectedCitizenId,
+                ),
+            });
+          }
 
-            const tex = frameTextures[spriteNameForCitizen(c)];
-            if (tex) {
-              const spr = new PIXI.Sprite(tex);
-              spr.position.set(p.x * ts, p.y * ts);
-              citizenLayer.addChild(spr);
-            } else {
-              const gfx = new PIXI.Graphics();
-              gfx.circle((p.x + 0.5) * ts, (p.y + 0.5) * ts, ts * 0.3).fill(c.reproductive_category === 'A' ? '#4a7be0' : '#d65e92');
-              citizenLayer.addChild(gfx);
-            }
-            if (c.id === st.selectedCitizenId) {
-              highlightGfx
-                .circle((p.x + 0.5) * ts, (p.y + 0.55) * ts, ts * 0.56)
-                .stroke({ width: 2.2, color: 0xffe066 });
-            }
+          objects.sort((a, b) => a.sortY - b.sortY);
+          for (const obj of objects) {
+            obj.draw();
           }
         };
 
-        app.ticker.add(renderScene);
+        app.ticker.add((ticker) => renderScene(ticker.deltaMS / 1000));
         onVisibility = () => {
           if (!pixiApp) return;
           if (document.hidden) pixiApp.ticker.stop();
           else pixiApp.ticker.start();
         };
         document.addEventListener('visibilitychange', onVisibility);
-        renderScene();
+        renderScene(0);
       } catch {
         if (!disposed) setRenderMode('canvas2d');
       }
@@ -446,10 +433,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     return () => {
       disposed = true;
       if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
-      for (const tex of Object.values(frameTextures)) {
-        tex.destroy(false);
-      }
-      frameTextures = {};
       if (pixiApp) {
         pixiApp.destroy(true, { children: true, texture: false });
         pixiApp = null;
@@ -458,146 +441,95 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         pixiHostRef.current.innerHTML = '';
       }
     };
-  }, [renderMode, atlasAssets]);
+  }, [renderMode]);
 
-  // Canvas2D sprite-atlas fallback when WebGL is unavailable
+  // Shared Canvas2D isometric vector fallback (identical visuals when WebGL is disabled)
   useEffect(() => {
     if (renderMode !== 'canvas2d') return;
     const canvas = canvas2dRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
-    let rafId = 0;
-    let lastDraw = 0;
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const w = container.clientWidth || 880;
+    const h = container.clientHeight || 560;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    const drawFrame = (ts: number) => {
-      if (document.hidden) return;
-      if (ts - lastDraw < (reducedMotion ? 250 : 33)) {
-        rafId = requestAnimationFrame(drawFrame);
-        return;
-      }
-      lastDraw = ts;
-      const w = container.clientWidth || 800;
-      const h = container.clientHeight || 540;
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+    ctx.fillStyle = '#243934';
+    ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(pan.x, pan.y);
+    ctx.scale(zoom, zoom);
 
-      ctx.imageSmoothingEnabled = false;
-      ctx.fillStyle = '#203624';
-      ctx.fillRect(0, 0, w, h);
+    const painter = makeCanvas2DPainter(ctx);
+    const bounds = visibleIsoGridBounds(w, h, pan, zoom, width, height);
+    const structTiles = new Set<string>();
+    for (const s of structures) {
+      if (s.kind !== 'road' && s.kind !== 'bridge') structTiles.add(`${s.x},${s.y}`);
+    }
 
-      const tilePx = tileSize * zoom;
-      const minX = Math.max(0, Math.floor(-pan.x / tilePx) - 1);
-      const maxX = Math.min(width - 1, Math.ceil((w - pan.x) / tilePx) + 1);
-      const minY = Math.max(0, Math.floor(-pan.y / tilePx) - 1);
-      const maxY = Math.min(height - 1, Math.ceil((h - pan.y) / tilePx) + 1);
-
-      const drawAtlasSprite = (name: string, dx: number, dy: number, sz: number): boolean => {
-        if (!atlasAssets) return false;
-        const fr = atlasAssets.data.frames[name];
-        if (!fr) return false;
-        ctx.drawImage(atlasAssets.img, fr.x, fr.y, fr.w, fr.h, dx, dy, sz, sz);
-        return true;
-      };
-
-      for (const t of tiles) {
-        if (t.x < minX || t.x > maxX || t.y < minY || t.y > maxY) continue;
-        const sx = Math.floor(pan.x + t.x * tilePx);
-        const sy = Math.floor(pan.y + t.y * tilePx);
-        const sz = Math.ceil(tilePx);
-
-        if (overlay === 'fertility') {
-          const g = Math.floor(60 + (t.fertility_milli / 1000) * 170);
-          ctx.fillStyle = t.biome === 'river' ? '#3884ce' : `rgb(80, ${g}, 65)`;
-          ctx.fillRect(sx, sy, sz, sz);
-        } else if (overlay === 'ownership') {
-          ctx.fillStyle = t.owner_id ? '#9e6ed6' : t.settlement_id ? '#6a9658' : BIOME_COLORS[t.biome] || '#6ab04c';
-          ctx.fillRect(sx, sy, sz, sz);
-        } else if (!drawAtlasSprite(spriteNameForTile(t), sx, sy, sz)) {
-          ctx.fillStyle = t.has_bridge ? '#9c7048' : t.has_road ? '#b09470' : BIOME_COLORS[t.biome] || '#6ab04c';
-          ctx.fillRect(sx, sy, sz, sz);
+    const objects: Array<{ sortY: number; draw: () => void }> = [];
+    for (let sum = bounds.minX + bounds.minY; sum <= bounds.maxX + bounds.maxY; sum++) {
+      for (let gx = bounds.minX; gx <= bounds.maxX; gx++) {
+        const gy = sum - gx;
+        if (gy < bounds.minY || gy > bounds.maxY) continue;
+        const t = tileLookup.get(`${gx},${gy}`);
+        if (!t) continue;
+        drawIsoTerrainTile(painter, t, overlay, {
+          n: tileLookup.get(`${gx},${gy - 1}`),
+          s: tileLookup.get(`${gx},${gy + 1}`),
+          e: tileLookup.get(`${gx + 1},${gy}`),
+          w: tileLookup.get(`${gx - 1},${gy}`),
+          ne: tileLookup.get(`${gx + 1},${gy - 1}`),
+          nw: tileLookup.get(`${gx - 1},${gy - 1}`),
+          se: tileLookup.get(`${gx + 1},${gy + 1}`),
+          sw: tileLookup.get(`${gx - 1},${gy + 1}`),
+        });
+        if (overlay === 'terrain' && !structTiles.has(`${gx},${gy}`)) {
+          if (t.biome === 'forest') objects.push({ sortY: isoProject(gx, gy).y, draw: () => drawIsoTree(painter, gx, gy) });
+          else if (t.biome === 'mountain') objects.push({ sortY: isoProject(gx, gy).y, draw: () => drawIsoMountain(painter, gx, gy) });
         }
       }
+    }
 
-      for (const st of structures) {
-        if (st.x < minX || st.x > maxX || st.y < minY || st.y > maxY) continue;
-        if (st.kind === 'road' || st.kind === 'bridge') continue;
-        const sx = Math.floor(pan.x + st.x * tilePx);
-        const sy = Math.floor(pan.y + st.y * tilePx);
-        const sz = Math.max(4, Math.floor(tilePx));
-        ctx.fillStyle = 'rgba(12, 25, 14, 0.28)';
-        ctx.beginPath();
-        ctx.ellipse(sx + sz * 0.5, sy + sz * 0.9, sz * 0.42, sz * 0.14, 0, 0, Math.PI * 2);
-        ctx.fill();
-        if (!drawAtlasSprite(spriteNameForStructure(st), sx, sy, sz)) {
-          ctx.fillStyle = st.status === 'ruined' ? '#6c6862' : STRUCT_COLORS[st.kind] || '#7e8898';
-          ctx.fillRect(sx + 1, sy + 1, sz - 2, sz - 2);
-          ctx.strokeStyle = '#241e18';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
-        }
-        if (st.status !== 'active' && st.status !== 'ruined') {
-          ctx.strokeStyle = '#f2cc6b';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
-        }
-      }
+    if (selectedTile) {
+      const sp = isoProject(selectedTile.x, selectedTile.y);
+      painter.polyStroke(
+        [sp.x, sp.y - ISO_TH / 2, sp.x + ISO_TW / 2, sp.y, sp.x, sp.y + ISO_TH / 2, sp.x - ISO_TW / 2, sp.y],
+        0xfff099,
+        2,
+        0.9,
+      );
+    }
 
-      for (const c of citizens) {
-        if (c.status === 'dead') continue;
-        const p = displayPositions.get(c.id) || { x: c.x, y: c.y };
-        if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue;
-        const sx = Math.floor(pan.x + p.x * tilePx);
-        const sy = Math.floor(pan.y + p.y * tilePx);
-        const sz = Math.max(6, Math.floor(tilePx));
-        ctx.fillStyle = 'rgba(12, 25, 14, 0.32)';
-        ctx.beginPath();
-        ctx.ellipse(sx + sz * 0.5, sy + sz * 0.88, sz * 0.28, sz * 0.1, 0, 0, Math.PI * 2);
-        ctx.fill();
-        if (!drawAtlasSprite(spriteNameForCitizen(c), sx, sy, sz)) {
-          const cx = Math.floor(pan.x + (p.x + 0.5) * tilePx);
-          const cy = Math.floor(pan.y + (p.y + 0.5) * tilePx);
-          const r = Math.max(3, Math.floor(tilePx * 0.34));
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.fillStyle = c.reproductive_category === 'A' ? '#4a7be0' : '#d65e92';
-          ctx.fill();
-        }
-        if (c.id === selectedCitizenId) {
-          const cx = Math.floor(pan.x + (p.x + 0.5) * tilePx);
-          const cy = Math.floor(pan.y + (p.y + 0.55) * tilePx);
-          ctx.beginPath();
-          ctx.arc(cx, cy, Math.max(6, Math.floor(tilePx * 0.56)), 0, Math.PI * 2);
-          ctx.lineWidth = 2.2;
-          ctx.strokeStyle = '#ffe066';
-          ctx.stroke();
-        }
-      }
-    };
-
-    const onVisibility = () => {
-      if (!document.hidden) {
-        rafId = requestAnimationFrame(drawFrame);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    rafId = requestAnimationFrame(drawFrame);
-    return () => {
-      cancelAnimationFrame(rafId);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [renderMode, atlasAssets, tileSize, tiles, structures, citizens, displayPositions, overlay, selectedCitizenId, zoom, pan, width, height]);
+    for (const s of structures) {
+      if (s.x < bounds.minX || s.x > bounds.maxX || s.y < bounds.minY || s.y > bounds.maxY) continue;
+      if (s.kind === 'road' || s.kind === 'bridge') continue;
+      objects.push({ sortY: isoProject(s.x, s.y).y + 0.2, draw: () => drawIsoStructure(painter, s) });
+    }
+    for (const c of citizens) {
+      if (c.status === 'dead') continue;
+      const p = displayPositions.get(c.id) || { x: c.x, y: c.y, moving: false };
+      if (p.x < bounds.minX || p.x > bounds.maxX || p.y < bounds.minY || p.y > bounds.maxY) continue;
+      objects.push({
+        sortY: isoProject(p.x, p.y).y + 0.5,
+        draw: () => drawIsoCitizen(painter, c, p.x, p.y, false, 0, c.id === selectedCitizenId),
+      });
+    }
+    objects.sort((a, b) => a.sortY - b.sortY);
+    for (const o of objects) o.draw();
+    ctx.restore();
+  }, [renderMode, tileLookup, structures, citizens, displayPositions, overlay, selectedCitizenId, selectedTile, zoom, pan, width, height]);
 
   // Keyboard pan (WASD / Arrow keys)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
-      const step = 32;
+      const step = 36;
       if (e.key === 'ArrowUp' || e.key === 'w') setPan((p) => ({ ...p, y: p.y + step }));
       else if (e.key === 'ArrowDown' || e.key === 's') setPan((p) => ({ ...p, y: p.y - step }));
       else if (e.key === 'ArrowLeft' || e.key === 'a') setPan((p) => ({ ...p, x: p.x + step }));
@@ -610,35 +542,52 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   const handleFitWorld = () => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const fitZoom = Math.max(0.35, Math.min(2.5, Math.min(rect.width / (width * tileSize), rect.height / (height * tileSize))));
-    setZoom(Number(fitZoom.toFixed(2)));
-    setPan({
-      x: Math.round((rect.width - width * tileSize * fitZoom) / 2),
-      y: Math.round((rect.height - height * tileSize * fitZoom) / 2),
-    });
+    if (structures.length > 0) {
+      const p = isoProject(structures[0].x, structures[0].y);
+      setZoom(0.95);
+      setPan({
+        x: Math.round(rect.width / 2 - p.x * 0.95),
+        y: Math.round(rect.height / 2 - p.y * 0.95),
+      });
+      return;
+    }
+    const p = isoProject(width / 2, height / 2);
+    setZoom(0.5);
+    setPan({ x: Math.round(rect.width / 2 - p.x * 0.5), y: Math.round(rect.height / 2 - p.y * 0.5) });
   };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (dragging) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const wx = Math.floor((e.clientX - rect.left - pan.x) / (tileSize * zoom));
-    const wy = Math.floor((e.clientY - rect.top - pan.y) / (tileSize * zoom));
-    if (wx < 0 || wy < 0 || wx >= width || wy >= height) return;
+    const wx = (e.clientX - rect.left - pan.x) / zoom;
+    const wy = (e.clientY - rect.top - pan.y) / zoom;
 
+    // Depth-sorted citizen sprite hit check first
     const hitCitizen = citizens.find((c) => {
       if (c.status === 'dead') return false;
-      const p = displayPositions.get(c.id) || { x: c.x, y: c.y };
-      return p.x === wx && p.y === wy;
+      const p = displayPositions.get(c.id) || { x: c.x, y: c.y, moving: false };
+      const sp = isoProject(p.x, p.y);
+      return Math.abs(wx - sp.x) <= 13 && wy >= sp.y - 26 && wy <= sp.y + 6;
     });
     if (hitCitizen) {
       onSelectCitizen(hitCitizen.id);
+      onSelectTile({ x: hitCitizen.x, y: hitCitizen.y });
+      return;
     }
-    onSelectTile({ x: wx, y: wy });
+
+    const { gx, gy } = isoUnproject(wx, wy);
+    if (gx < 0 || gy < 0 || gx >= width || gy >= height) return;
+    const tileCitizen = citizens.find((c) => {
+      if (c.status === 'dead') return false;
+      const p = displayPositions.get(c.id) || { x: c.x, y: c.y, moving: false };
+      return p.x === gx && p.y === gy;
+    });
+    if (tileCitizen) onSelectCitizen(tileCitizen.id);
+    onSelectTile({ x: gx, y: gy });
   };
 
-  const tilePx = tileSize * zoom;
   const visibleNameplates = useMemo(() => {
-    if (tilePx < 18) return [];
+    if (zoom < 0.72) return [];
     const cw = containerRef.current?.clientWidth || 880;
     const ch = containerRef.current?.clientHeight || 560;
     const out: Array<{
@@ -651,9 +600,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     }> = [];
     for (const c of citizens) {
       if (c.status === 'dead') continue;
-      const p = displayPositions.get(c.id) || { x: c.x, y: c.y };
-      const left = pan.x + (p.x + 0.5) * tilePx;
-      const top = pan.y + p.y * tilePx - 4;
+      const p = displayPositions.get(c.id) || { x: c.x, y: c.y, moving: false };
+      const sp = isoProject(p.x, p.y);
+      const left = pan.x + sp.x * zoom;
+      const top = pan.y + (sp.y - 28) * zoom;
       if (left < -40 || left > cw + 40 || top < -24 || top > ch + 24) continue;
       out.push({
         id: c.id,
@@ -663,10 +613,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         selected: c.id === selectedCitizenId,
         badge: activityDots.get(c.id),
       });
-      if (out.length >= 36) break;
+      if (out.length >= 28) break;
     }
     return out;
-  }, [citizens, displayPositions, pan, tilePx, selectedCitizenId, activityDots]);
+  }, [citizens, displayPositions, pan, zoom, selectedCitizenId, activityDots]);
 
   return (
     <div className="map-panel" ref={containerRef} data-render-mode={renderMode}>

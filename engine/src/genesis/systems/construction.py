@@ -28,15 +28,36 @@ def is_tile_buildable(conn: sqlite3.Connection, x: int, y: int, kind: str) -> bo
     return True
 
 
-def find_nearby_build_site(conn: sqlite3.Connection, cx: int, cy: int, kind: str, radius: int = 5) -> tuple[int, int] | None:
-    for r in range(1, radius + 1):
+def _has_adjacent_building(conn: sqlite3.Connection, x: int, y: int) -> bool:
+    row = conn.execute(
+        """SELECT 1 FROM structure
+           WHERE status != 'ruined'
+             AND kind NOT IN ('road', 'bridge', 'farm_plot')
+             AND ABS(x - ?) <= 1 AND ABS(y - ?) <= 1
+           LIMIT 1""",
+        (x, y),
+    ).fetchone()
+    return row is not None
+
+
+def find_nearby_build_site(conn: sqlite3.Connection, cx: int, cy: int, kind: str, radius: int = 8) -> tuple[int, int] | None:
+    prefers_yard_gap = kind not in ("road", "bridge", "farm_plot")
+    fallback: tuple[int, int] | None = None
+    start_r = 2 if prefers_yard_gap else 1
+    for r in range(start_r, radius + 1):
         for dy in range(-r, r + 1):
             for dx in range(-r, r + 1):
                 if abs(dx) + abs(dy) != r:
                     continue
-                if is_tile_buildable(conn, cx + dx, cy + dy, kind):
-                    return (cx + dx, cy + dy)
-    return None
+                tx, ty = cx + dx, cy + dy
+                if not is_tile_buildable(conn, tx, ty, kind):
+                    continue
+                if prefers_yard_gap and _has_adjacent_building(conn, tx, ty):
+                    if fallback is None:
+                        fallback = (tx, ty)
+                    continue
+                return (tx, ty)
+    return fallback
 
 
 def salvage_demolish(

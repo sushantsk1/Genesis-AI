@@ -981,7 +981,7 @@ def generate_candidates(
                         build_kind = "farm_plot"
                     elif huts_cnt < max(10, len(phase_ctx["living"]) // 2 + 2):
                         build_kind = "hut"
-                    elif roads_cnt < 10:
+                    elif roads_cnt < 38:
                         build_kind = "road"
 
                     bdef = bundle.content.buildings.get(build_kind) if build_kind else None
@@ -996,9 +996,17 @@ def generate_candidates(
                                 for s in phase_ctx["structures"]
                                 if s["kind"] not in ("road", "bridge")
                             }
+                            non_farm_occ = {
+                                (s["x"], s["y"])
+                                for s in phase_ctx["structures"]
+                                if s["kind"] not in ("road", "bridge", "farm_plot")
+                            }
                             tiles_dict = phase_ctx["tiles"]
+                            wants_yard = build_kind not in ("road", "bridge", "farm_plot")
                             site: tuple[int, int] | None = None
-                            for r_dist in range(1, 6):
+                            fallback_site: tuple[int, int] | None = None
+                            start_r = 2 if wants_yard else 1
+                            for r_dist in range(start_r, 8):
                                 for dx in range(-r_dist, r_dist + 1):
                                     rem = r_dist - abs(dx)
                                     for dy in ((0,) if rem == 0 else (-rem, rem)):
@@ -1010,12 +1018,18 @@ def generate_candidates(
                                             and td["biome"] not in ("river", "lake", "mountain")
                                             and (build_kind in ("road", "bridge") or (tx, ty) not in occupied)
                                         ):
+                                            if wants_yard and any(abs(bx - tx) <= 1 and abs(by - ty) <= 1 for bx, by in non_farm_occ):
+                                                if fallback_site is None:
+                                                    fallback_site = (tx, ty)
+                                                continue
                                             site = (tx, ty)
                                             break
                                     if site is not None:
                                         break
                                 if site is not None:
                                     break
+                            if site is None:
+                                site = fallback_site
                             if site is not None:
                                 candidates.append(
                                     CandidateAction(
@@ -1171,7 +1185,7 @@ def generate_candidates(
                                 summary=f"Vote {choice} on council proposal",
                             )
                         )
-                    elif view.day % 30 == 0 and not any(
+                    elif view.day >= 15 and view.day % 15 == 0 and not any(
                         pr["institution_id"] == my_inst["id"] for pr in phase_ctx["open_proposals"]
                     ):
                         candidates.append(
@@ -1186,15 +1200,27 @@ def generate_candidates(
                             )
                         )
 
-    # Market trade candidate when near market & holding surplus goods or gold
+    # Market trade candidate when holding surplus goods or seeing open sell orders near market
     market = next((s for s in view.nearby_structures if s["kind"] == "market"), None)
-    if age >= 18 and market and abs(market["x"] - cx) + abs(market["y"] - cy) <= 1:
-        offered_trade = False
+    if age >= 18 and market:
+        near_market = abs(market["x"] - cx) + abs(market["y"] - cy) <= 1
+        gold_bal = view.inventory.get("gold", 0)
+        sell_ord = next(
+            (o for o in view.local_market_orders if o["side"] == "sell" and o["limit_price_cents"] <= gold_bal),
+            None,
+        )
+        surplus_sell: tuple[str, int] | None = None
         for res in ("wood", "stone", "food", "basic_tool"):
             qty = view.inventory.get(res, 0)
             threshold = 2 if res == "basic_tool" else 3000
             if qty >= threshold:
-                sell_q = 1 if res == "basic_tool" else 2000
+                surplus_sell = (res, 1 if res == "basic_tool" else 2000)
+                break
+
+        if near_market:
+            offered_trade = False
+            if surplus_sell is not None:
+                res, sell_q = surplus_sell
                 candidates.append(
                     CandidateAction(
                         candidate_id=f"cand_sell_{res}",
@@ -1208,19 +1234,12 @@ def generate_candidates(
                             "limit_price_cents": bundle.content.resources[res].reference_price_cents,
                         },
                         target_id=market["id"],
-                        goal_progress_milli=550,
+                        goal_progress_milli=620 if view.job == "trader" else 560,
                         summary=f"Offer {res} on local market",
                     )
                 )
                 offered_trade = True
-                break
-        gold_bal = view.inventory.get("gold", 0)
-        if not offered_trade and gold_bal >= 150:
-            sell_ord = next(
-                (o for o in view.local_market_orders if o["side"] == "sell" and o["limit_price_cents"] <= gold_bal),
-                None,
-            )
-            if sell_ord is not None:
+            if not offered_trade and gold_bal >= 150 and sell_ord is not None:
                 res_b = sell_ord["resource"]
                 res_def_b = bundle.content.resources.get(res_b)
                 buy_q = 1 if (res_def_b and res_def_b.discrete) else min(1000, int(sell_ord["qty_remaining"]))
@@ -1238,10 +1257,26 @@ def generate_candidates(
                                 "limit_price_cents": int(sell_ord["limit_price_cents"]),
                             },
                             target_id=market["id"],
-                            goal_progress_milli=580,
+                            goal_progress_milli=660,
                             summary=f"Buy {res_b} on local market",
                         )
                     )
+        elif view.phase in ("WORK", "DAWN") and (
+            (surplus_sell is not None and view.job in ("trader", "gatherer", "crafter"))
+            or (gold_bal >= 150 and sell_ord is not None)
+        ):
+            candidates.append(
+                CandidateAction(
+                    candidate_id="cand_move_market",
+                    action_type="MOVE",
+                    action_family="move",
+                    params={"to_x": market["x"], "to_y": market["y"]},
+                    target_x=market["x"],
+                    target_y=market["y"],
+                    goal_progress_milli=610 if view.job == "trader" else 540,
+                    summary="Walk to local market square",
+                )
+            )
 
     # Leisure / exploration fallback
     if len(candidates) < 12:

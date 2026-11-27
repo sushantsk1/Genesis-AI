@@ -130,16 +130,25 @@ def clear_markets_and_expire(
                 emit_fn("MARKET_ORDER_EXPIRED", {"order_id": s["id"]}, actor_id=s["actor_id"], cause_ids=[root_ev_id], root_id=root_ev_id)
                 si += 1
                 continue
+            b_avail = get_balance(conn, b["escrow_account_id"], "gold")
+            b_escrow_cap = min(b["escrow_cents_remaining"], b_avail)
             exec_price = b["limit_price_cents"] if b["created_seq"] < s["created_seq"] else s["limit_price_cents"]
             fill_qty = min(b["qty_remaining"], s["qty_remaining"], s_avail)
             cost_cents = fill_cost_cents(exec_price, fill_qty, res_def.discrete)
-            if cost_cents > b["escrow_cents_remaining"]:
-                # Adjust fill_qty down if rounding edge case
-                if fill_qty <= 1:
-                    bi += 1
-                    continue
-                fill_qty -= 1
-                cost_cents = fill_cost_cents(exec_price, fill_qty, res_def.discrete)
+            if cost_cents > b_escrow_cap:
+                if exec_price > 0:
+                    max_q = (b_escrow_cap // exec_price) if res_def.discrete else ((b_escrow_cap * 1000) // exec_price)
+                    fill_qty = min(fill_qty, max_q)
+                else:
+                    fill_qty = 0
+                cost_cents = fill_cost_cents(exec_price, fill_qty, res_def.discrete) if fill_qty > 0 else 0
+            if fill_qty <= 0 or cost_cents > b_avail:
+                if b_avail <= 0:
+                    b["qty_remaining"] = 0
+                    b["escrow_cents_remaining"] = 0
+                    emit_fn("MARKET_ORDER_EXPIRED", {"order_id": b["id"]}, actor_id=b["actor_id"], cause_ids=[root_ev_id], root_id=root_ev_id)
+                bi += 1
+                continue
 
             buyer_acct = conn.execute("SELECT account_id FROM citizen WHERE id = ?", (b["actor_id"],)).fetchone()["account_id"]
             seller_acct = conn.execute("SELECT account_id FROM citizen WHERE id = ?", (s["actor_id"],)).fetchone()["account_id"]
