@@ -2,8 +2,8 @@ name: World snapshot experiment and publication
 
 on:
   workflow_dispatch:
-  # schedule: # Enable ONLY after §1.2 owner compliance review of GitHub Terms
-  #   - cron: '17 * * * *'
+  schedule: # Owner-approved §1.2 every-2h schedule (max_slots_per_run=2 -> zero skipped hours)
+    - cron: '17 */2 * * *'
 
 permissions: {}
 

@@ -11,6 +11,8 @@ if git ls-remote --exit-code --heads origin "${BRANCH}" >/dev/null 2>&1; then
   git fetch origin "${BRANCH}"
   git worktree add "${STATE_DIR}" "origin/${BRANCH}"
   git -C "${STATE_DIR}" checkout -B "${BRANCH}" "origin/${BRANCH}"
+  git -C "${STATE_DIR}" config user.name "github-actions[bot]"
+  git -C "${STATE_DIR}" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 else
   echo "world-state branch not initialized; explicit owner init required." >&2
   exit 5
