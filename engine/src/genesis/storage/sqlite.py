@@ -16,7 +16,11 @@ def open_db(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), isolation_level=None, timeout=30.0)
     conn.row_factory = sqlite3.Row
-    apply_migrations(conn)
+    try:
+        apply_migrations(conn)
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 

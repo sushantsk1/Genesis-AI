@@ -1469,7 +1469,7 @@ def _execute_action_body(
             if conn.execute("SELECT 1 FROM account WHERE id = ? AND kind != 'source_sink'", (emp,)).fetchone() is None or wage < 0:
                 return False, "invalid_employer", 200, None
             emit_fn("JOB_CONTRACT_CREATED", {
-                "id": ids.next_id("contract"), "employer_account_id": emp, "worker_id": cid,
+                "id": ids.next_id("job_contract"), "employer_account_id": emp, "worker_id": cid,
                 "job_kind": str(p.get("job_kind", "laborer")), "daily_wage_cents": wage, "end_day": day + int(p.get("duration_days", 30)),
             }, actor_id=cid, cause_ids=[cause_id], root_id=root_id, batch_id=batch_id)
             return True, "took_job", 720, None

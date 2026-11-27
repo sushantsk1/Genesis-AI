@@ -260,6 +260,7 @@ def initialize_world(
     seed: int | None = None,
     world_id: str = "world_001",
     now_utc_seconds: int = 1795700000,
+    founders_override: int | None = None,
 ) -> dict[str, Any]:
     """Initialize a deterministic world at day 0 with founders, structures, and genesis ledger."""
     base_seed = bundle.simulation.world_seed if seed is None else seed
@@ -480,7 +481,15 @@ def initialize_world(
         founder_ids: list[str] = []
         hh_ids: list[str] = []
 
-        for i in range(bundle.simulation.founders):
+        founders_count = (
+            founders_override if founders_override is not None else bundle.simulation.founders
+        )
+        if not (1 <= founders_count <= bundle.simulation.max_living_citizens):
+            raise ValueError(
+                f"founders_count {founders_count} must be in 1..{bundle.simulation.max_living_citizens}"
+            )
+
+        for i in range(founders_count):
             cid = ids.next_id("citizen")
             founder_ids.append(cid)
             cacct = ids.next_id("account")
@@ -517,7 +526,7 @@ def initialize_world(
             val_sum = sum(raw_vals)
             values = {ax: (raw_vals[idx] * 1000) // val_sum for idx, ax in enumerate(VALUE_AXES)}
 
-            job = aptitudes[i] if i < len(aptitudes) else "laborer"
+            job = aptitudes[i % len(aptitudes)] if aptitudes else "laborer"
             primary_skill = bundle.content.jobs[job].primary_skill if job in bundle.content.jobs else "building"
             skills = {}
             for sk in SKILL_IDS:
@@ -576,7 +585,7 @@ def initialize_world(
             }, actor_id=cid)
 
         # Create 12 farm plots with staggered initial crops (0..6 growth units) per §25.1
-        farmers = [fid for idx, fid in enumerate(founder_ids) if aptitudes[idx] == "farmer"]
+        farmers = [fid for idx, fid in enumerate(founder_ids) if aptitudes[idx % len(aptitudes)] == "farmer"]
         for idx, (ox, oy) in enumerate(farm_offsets[: ss.farm_plots]):
             pid = ids.next_id("structure")
             owner_cid = farmers[idx % len(farmers)] if farmers else founder_ids[idx % len(founder_ids)]

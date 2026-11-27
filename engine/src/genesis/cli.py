@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
+import sqlite3
 import sys
 import time
 from datetime import UTC
@@ -128,10 +130,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "validate":
             repo = StateRepository(args.state_dir)
             conn = repo.open()
-            assert_invariants(conn, bundle)
-            sim_hash = compute_simulation_hash(conn)
-            world = dict(conn.execute("SELECT id, day, phase, status, last_seq FROM world LIMIT 1").fetchone())
-            conn.close()
+            try:
+                assert_invariants(conn, bundle)
+                sim_hash = compute_simulation_hash(conn)
+                world = dict(conn.execute("SELECT id, day, phase, status, last_seq FROM world LIMIT 1").fetchone())
+            finally:
+                conn.close()
             print(json.dumps({"ok": True, "world": world, "simulation_hash": sim_hash}))
             return 0
 
@@ -227,7 +231,13 @@ def main(argv: list[str] | None = None) -> int:
                 sdir = Path(td) / "state"
                 repo = StateRepository(sdir)
                 conn = repo.create_fresh()
-                initialize_world(conn, bundle, seed=args.seed, world_id="bench_world")
+                initialize_world(
+                    conn,
+                    bundle,
+                    seed=args.seed,
+                    world_id="bench_world",
+                    founders_override=args.population if args.population != bundle.simulation.founders else None,
+                )
                 summaries = advance_days(conn, bundle, sdir, days=args.days, offline=True, checkpoint_export=False)
                 sim_hash = compute_simulation_hash(conn)
                 conn.close()
@@ -236,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({
                 "seed": args.seed,
                 "days": args.days,
+                "population_requested": args.population,
                 "elapsed_seconds": elapsed,
                 "final_population": last_m.get("population"),
                 "final_food_milli": last_m.get("total_food_milli"),
@@ -260,7 +271,14 @@ def main(argv: list[str] | None = None) -> int:
     except InvariantViolation as exc:
         emit_log("invariant_violation", detail=str(exc))
         return 3
-    except (FileNotFoundError, ValueError) as exc:
+    except (
+        FileNotFoundError,
+        ValueError,
+        EOFError,
+        gzip.BadGzipFile,
+        json.JSONDecodeError,
+        sqlite3.DatabaseError,
+    ) as exc:
         emit_log("state_error", detail=str(exc))
         return 3
     except CASConflictError as exc:
