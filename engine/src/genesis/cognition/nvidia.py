@@ -42,6 +42,27 @@ def sanitize_public_text(text: str, max_chars: int = 400) -> tuple[str, bool, st
     return cleaned, False, None
 
 
+def _is_structured_unsupported_error(exc: Exception) -> bool:
+    """Detect provider errors indicating structured-output / guided_json is unsupported."""
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("response_format", "structured", "guided_json", "nvext"))
+
+
+def _parse_json_payload(raw: dict[str, Any] | str) -> Any:
+    """Parse raw model JSON, tolerating optional markdown ```json fences."""
+    if not isinstance(raw, str):
+        return raw
+    txt = raw.strip()
+    if txt.startswith("```"):
+        lines = txt.splitlines()
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        txt = "\n".join(lines).strip()
+    return json.loads(txt)
+
+
 def _extract_status_and_retry_after(exc: Exception) -> tuple[int | None, int]:
     """Extract HTTP status code and Retry-After seconds from provider exception without exposing headers."""
     status: int | None = getattr(exc, "status_code", None)
@@ -117,13 +138,16 @@ class NvidiaAdapter:
         api_key = os.environ.get("NVIDIA_API_KEY", "")
         if not api_key:
             raise RuntimeError("NVIDIA_API_KEY not set")
+        extra_kwargs: dict[str, Any] = {}
+        if "nemotron-3.5" in model.lower():
+            # Prevent reasoning-by-default Nemotron 3.5 models from consuming token budget on CoT (§12.1)
+            extra_kwargs["model_kwargs"] = {"chat_template_kwargs": {"enable_thinking": False}}
         client = ChatNVIDIA(
             model=model,
             api_key=api_key,
             temperature=0.6,
-            max_tokens=self.ai_cfg.output_token_budget,
-            timeout=self.ai_cfg.request_timeout_seconds,
-            max_retries=0,  # Explicit retry accounting only (§12.1)
+            max_completion_tokens=self.ai_cfg.output_token_budget,
+            **extra_kwargs,
         )
         self._clients[model] = client
         return client
@@ -218,7 +242,12 @@ class NvidiaAdapter:
                         self._call_provider(model, FIXED_SYSTEM_PROMPT, user_payload),
                         timeout=float(self.ai_cfg.request_timeout_seconds),
                     )
-                parsed_dict = json.loads(raw) if isinstance(raw, str) else raw
+                parsed_dict = _parse_json_payload(raw)
+                if isinstance(parsed_dict, dict):
+                    if isinstance(parsed_dict.get("rationale"), str) and len(parsed_dict["rationale"]) > 240:
+                        parsed_dict["rationale"] = parsed_dict["rationale"][:240]
+                    if isinstance(parsed_dict.get("message"), str) and len(parsed_dict["message"]) > 400:
+                        parsed_dict["message"] = parsed_dict["message"][:400]
                 decision = DecisionOutput.model_validate(parsed_dict)
 
                 if decision.candidate_id not in valid_cand_ids:
@@ -278,7 +307,7 @@ class NvidiaAdapter:
                 if status in (401, 402, 403) or (status is not None and status >= 500):
                     break
                 # Capability error from structured output endpoint -> cache fallback to JSON-only on next counted attempt
-                if "response_format" in str(exc).lower() or "structured" in str(exc).lower():
+                if _is_structured_unsupported_error(exc):
                     self._structured_supported[model] = False
 
         return InferenceResult(
@@ -306,21 +335,32 @@ def probe_nvidia_models(ai_cfg: AIConfig, quota_store: QuotaStore | None = None)
         })
         for label, model in (("primary", ai_cfg.primary_model), ("strategic", ai_cfg.strategic_model)):
             t0 = time.monotonic()
-            try:
-                raw = await asyncio.wait_for(
-                    adapter._call_provider(model, FIXED_SYSTEM_PROMPT, sample_payload),
-                    timeout=float(ai_cfg.request_timeout_seconds),
-                )
-                parsed = json.loads(raw) if isinstance(raw, str) else raw
-                DecisionOutput.model_validate(parsed)
-                if quota_store:
-                    quota_store.record_attempt(int(time.time()), label == "strategic", True)
-                results[label] = {"model": model, "ok": True, "latency_ms": int((time.monotonic() - t0) * 1000)}
-            except Exception as exc:
-                status, retry_after = _extract_status_and_retry_after(exc)
-                if quota_store:
-                    quota_store.record_attempt(int(time.time()), label == "strategic", False, status_code=status, retry_after_s=retry_after)
-                results[label] = {"model": model, "ok": False, "error": type(exc).__name__}
+            for _attempt in range(2):
+                try:
+                    raw = await asyncio.wait_for(
+                        adapter._call_provider(model, FIXED_SYSTEM_PROMPT, sample_payload),
+                        timeout=float(ai_cfg.request_timeout_seconds),
+                    )
+                    parsed = _parse_json_payload(raw)
+                    DecisionOutput.model_validate(parsed)
+                    if quota_store:
+                        quota_store.record_attempt(int(time.time()), label == "strategic", True)
+                    results[label] = {
+                        "model": model,
+                        "ok": True,
+                        "structured_output": adapter._structured_supported.get(model, True),
+                        "latency_ms": int((time.monotonic() - t0) * 1000),
+                    }
+                    break
+                except Exception as exc:
+                    status, retry_after = _extract_status_and_retry_after(exc)
+                    if quota_store:
+                        quota_store.record_attempt(int(time.time()), label == "strategic", False, status_code=status, retry_after_s=retry_after)
+                    if adapter._structured_supported.get(model, True) and _is_structured_unsupported_error(exc):
+                        adapter._structured_supported[model] = False
+                        continue
+                    results[label] = {"model": model, "ok": False, "error": type(exc).__name__, "status": status}
+                    break
         return {"ok": any(v["ok"] for v in results.values()), "models": results}
 
     return asyncio.run(_run_probe())
