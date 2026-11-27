@@ -61,7 +61,11 @@ def cas_commit_and_push(
                 f"Head changed concurrently: expected {expected_parent_sha}, found {actual_head}"
             )
 
-    _run_git(state_dir, ["add", "manifest.json", "checkpoint", "events", "ops", "archives"])
+    durable_paths = [p for p in ("manifest.json", "checkpoint", "events", "ops", "archives") if (state_dir / p).exists()]
+    if durable_paths:
+        add_res = _run_git(state_dir, ["add", *durable_paths])
+        if add_res.returncode != 0:
+            raise RuntimeError(f"git add failed: {add_res.stderr}")
     diff = _run_git(state_dir, ["diff", "--cached", "--quiet"])
     if diff.returncode == 0:
         # Nothing changed
