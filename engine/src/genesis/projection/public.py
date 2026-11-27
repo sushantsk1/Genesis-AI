@@ -277,6 +277,16 @@ def export_public_projection(
         "population": sum(1 for c in citizens_rows if c["status"] != "dead"),
     }
 
+    quota_path = state_dir / "ops" / "quota.json"
+    observed_ai_mode = bundle.ai.mode
+    if observed_ai_mode == "offline" and quota_path.exists():
+        try:
+            qdata = json.loads(quota_path.read_text(encoding="utf-8"))
+            if int(qdata.get("lifetime_used", 0)) > 0 or int(qdata.get("reserved_today", 0)) > 0:
+                observed_ai_mode = "budgeted"
+        except Exception:
+            pass
+
     manifest = {
         "world_id": world["id"],
         "schema_version": world["schema_version"],
@@ -294,7 +304,7 @@ def export_public_projection(
         "schedule_enabled": bundle.owner.github_actions_schedule_approved,
         "state_revision": state_revision,
         "latest_event_seq": world["last_seq"],
-        "ai_mode": bundle.ai.mode,
+        "ai_mode": observed_ai_mode,
         "ai_profile": bundle.ai.profile,
         "primary_model": bundle.ai.primary_model,
         "metrics": latest_metrics,

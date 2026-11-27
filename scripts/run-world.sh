@@ -28,7 +28,11 @@ fi
 if [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
   uv run genesis commands ingest --repo "${GITHUB_REPOSITORY}" --state-dir "${STATE_DIR}"
 fi
-uv run genesis tick --due-slots --state-dir "${STATE_DIR}" --deadline-seconds 600 --live
+AI_ARGS=""
+if [[ -n "${NVIDIA_API_KEY:-}" ]]; then
+  AI_ARGS="--budgeted"
+fi
+uv run genesis tick --due-slots --state-dir "${STATE_DIR}" --deadline-seconds 600 --live ${AI_ARGS}
 
 STATE_SHA="$(git -C "${STATE_DIR}" rev-parse HEAD)"
 echo "state_sha=${STATE_SHA}" >> "${GITHUB_OUTPUT:-/dev/null}"

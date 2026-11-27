@@ -48,12 +48,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tick.add_argument("--state-dir", type=Path, default=Path("./state"))
     p_tick.add_argument("--deadline-seconds", type=int, default=600)
     p_tick.add_argument("--offline", action="store_true")
+    p_tick.add_argument("--budgeted", action="store_true")
     p_tick.add_argument("--live", action="store_true")
 
     p_adv = sub.add_parser("advance", help="Advance N virtual days locally")
     p_adv.add_argument("--days", type=int, default=7)
     p_adv.add_argument("--state-dir", type=Path, default=Path("./state"))
     p_adv.add_argument("--offline", action="store_true")
+    p_adv.add_argument("--budgeted", action="store_true")
     p_adv.add_argument("--step-while-paused", action="store_true")
 
     p_val = sub.add_parser("validate", help="Validate state checkpoint and invariants")
@@ -140,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "advance":
+            if getattr(args, "budgeted", False) and not args.offline:
+                bundle = bundle.model_copy(update={"ai": bundle.ai.model_copy(update={"mode": "budgeted"})})
             repo = StateRepository(args.state_dir)
             conn = repo.open()
             summaries = advance_days(
@@ -156,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "tick":
+            if getattr(args, "budgeted", False) and not args.offline:
+                bundle = bundle.model_copy(update={"ai": bundle.ai.model_copy(update={"mode": "budgeted"})})
             storage_status, checkout_bytes, _ = check_storage_gates(
                 args.state_dir,
                 warn_mib=bundle.owner.storage_warn_mib,
