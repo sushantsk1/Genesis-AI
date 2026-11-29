@@ -76,12 +76,13 @@ def advance_days(
         for offset in range(days):
             cur_day = start_day + offset
             w_cur = conn.execute("SELECT last_completed_slot, pending_slot, days_completed_in_pending_slot, skipped_slots FROM world LIMIT 1").fetchone()
+            per_day_cap = max(2, bundle.ai.target_requests_per_slot // 2 if bundle.ai.target_requests_per_slot else 2)
             res = simulate_one_day(
                 conn,
                 bundle,
                 cur_day,
                 adapter=adapter,
-                llm_budget_remaining=min(llm_rem, 2),
+                llm_budget_remaining=min(llm_rem, per_day_cap),
                 strategic_budget_remaining=min(strat_rem, 1),
                 pending_slot=w_cur["pending_slot"],
                 days_in_slot=w_cur["days_completed_in_pending_slot"],
@@ -202,12 +203,13 @@ def tick_due_slots(
                 rem_window = deadline - (time.monotonic() - t_start) - reserve_s
                 use_adapter = adapter if rem_window >= (bundle.ai.request_timeout_seconds + 10) else None
 
+                per_day_cap = max(2, bundle.ai.target_requests_per_slot // 2 if bundle.ai.target_requests_per_slot else 2)
                 res = simulate_one_day(
                     conn,
                     bundle,
                     cur_day,
                     adapter=use_adapter,
-                    llm_budget_remaining=min(llm_rem, 2) if use_adapter else 0,
+                    llm_budget_remaining=min(llm_rem, per_day_cap) if use_adapter else 0,
                     strategic_budget_remaining=min(strat_rem, 1) if use_adapter else 0,
                     pending_slot=new_pending,
                     days_in_slot=new_days_in_slot,

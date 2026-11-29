@@ -605,18 +605,30 @@ def generate_candidates(
             f for f in farms
             if f["crop_status"] == "growing" and f["tended_days"] < 3 and f["last_tended_day"] < view.day
         ]
-        # Deterministic per-citizen plot index offset so multiple farmers spread across plots naturally
         c_num = sum(ord(ch) for ch in view.citizen_id)
-        if ready_f:
-            ready_f = [ready_f[c_num % len(ready_f)]]
-        if empty_f:
-            empty_f = [empty_f[c_num % len(empty_f)]]
-        if tend_f:
-            tend_f = [tend_f[c_num % len(tend_f)]]
-        farm_bonus = 200 if view.job == "farmer" else 0
 
-        if ready_f:
-            f = ready_f[0]
+        def _pick_plot(items: list[dict[str, Any]], *, prefer_most_tended: bool = False) -> dict[str, Any] | None:
+            if not items:
+                return None
+            adj = [f for f in items if abs(f["x"] - cx) + abs(f["y"] - cy) <= 1]
+            if adj:
+                if prefer_most_tended:
+                    adj.sort(key=lambda f: (-f["tended_days"], f["plot_id"]))
+                return adj[0]
+            if prefer_most_tended:
+                items = sorted(items, key=lambda f: (-f["tended_days"], abs(f["x"] - cx) + abs(f["y"] - cy), f["plot_id"]))
+                return items[0]
+            return items[c_num % len(items)]
+
+        pick_ready = _pick_plot(ready_f)
+        pick_empty = _pick_plot(empty_f)
+        pick_tend = _pick_plot(tend_f, prefer_most_tended=True)
+        farm_bonus = 200 if view.job == "farmer" else 0
+        famine_emergency = (not has_auth_food) and view.needs["hunger"] >= 450
+
+        if pick_ready:
+            f = pick_ready
+            is_emerg = view.needs["hunger"] >= 650 or famine_emergency
             if abs(f["x"] - cx) + abs(f["y"] - cy) <= 1:
                 candidates.append(
                     CandidateAction(
@@ -627,10 +639,10 @@ def generate_candidates(
                         target_id=f["plot_id"],
                         target_x=f["x"],
                         target_y=f["y"],
-                        need_relief_milli=min(1000, 700 + view.needs["hunger"] // 3),
-                        goal_progress_milli=min(1000, 800 + farm_bonus),
-                        commitment_milli=850,
-                        priority_class="emergency" if view.needs["hunger"] >= 650 else "normal",
+                        need_relief_milli=min(1000, (960 if famine_emergency else 700) + view.needs["hunger"] // 4),
+                        goal_progress_milli=min(1000, 820 + farm_bonus),
+                        commitment_milli=880,
+                        priority_class="emergency" if is_emerg else "normal",
                         summary=f"Harvest mature crop at ({f['x']},{f['y']})",
                     )
                 )
@@ -643,14 +655,47 @@ def generate_candidates(
                         params={"to_x": f["x"], "to_y": f["y"]},
                         target_x=f["x"],
                         target_y=f["y"],
-                        need_relief_milli=min(900, 400 + view.needs["hunger"] // 2),
-                        goal_progress_milli=min(1000, 780 + farm_bonus),
-                        priority_class="emergency" if view.needs["hunger"] >= 650 else "normal",
+                        need_relief_milli=min(940, (920 if famine_emergency else 450) + view.needs["hunger"] // 3),
+                        goal_progress_milli=min(1000, 800 + farm_bonus),
+                        priority_class="emergency" if is_emerg else "normal",
                         summary=f"Walk to ready farm at ({f['x']},{f['y']})",
                     )
                 )
-        if empty_f:
-            f = empty_f[0]
+        if pick_tend:
+            f = pick_tend
+            rem_tends = 3 - f["tended_days"]
+            if abs(f["x"] - cx) + abs(f["y"] - cy) <= 1:
+                candidates.append(
+                    CandidateAction(
+                        candidate_id=f"cand_tend_{f['plot_id']}",
+                        action_type="FARM",
+                        action_family="farm",
+                        params={"plot_id": f["plot_id"], "crop_id": f["crop_id"], "op": "tend"},
+                        target_id=f["plot_id"],
+                        need_relief_milli=900 if famine_emergency else 200,
+                        goal_progress_milli=min(1000, 810 + farm_bonus),
+                        commitment_milli=800,
+                        priority_class="emergency" if famine_emergency and not pick_ready else "normal",
+                        summary=f"Tend crop at ({f['x']},{f['y']}) ({rem_tends} tends left to harvest)",
+                    )
+                )
+            elif not pick_ready:
+                candidates.append(
+                    CandidateAction(
+                        candidate_id=f"cand_move_tend_{f['plot_id']}",
+                        action_type="MOVE",
+                        action_family="move",
+                        params={"to_x": f["x"], "to_y": f["y"]},
+                        target_x=f["x"],
+                        target_y=f["y"],
+                        need_relief_milli=860 if famine_emergency else 150,
+                        goal_progress_milli=min(1000, 740 + farm_bonus),
+                        priority_class="emergency" if famine_emergency else "normal",
+                        summary=f"Walk to tend crop at ({f['x']},{f['y']}) ({rem_tends} tends left)",
+                    )
+                )
+        if pick_empty:
+            f = pick_empty
             if abs(f["x"] - cx) + abs(f["y"] - cy) <= 1:
                 candidates.append(
                     CandidateAction(
@@ -659,12 +704,14 @@ def generate_candidates(
                         action_family="farm",
                         params={"plot_id": f["plot_id"]},
                         target_id=f["plot_id"],
-                        goal_progress_milli=min(1000, 760 + farm_bonus),
-                        commitment_milli=750,
+                        need_relief_milli=820 if famine_emergency else 150,
+                        goal_progress_milli=min(1000, 780 + farm_bonus),
+                        commitment_milli=760,
+                        priority_class="emergency" if (famine_emergency and not pick_ready and not pick_tend) else "normal",
                         summary=f"Plant seed at plot ({f['x']},{f['y']})",
                     )
                 )
-            elif not ready_f:
+            elif not pick_ready and not pick_tend:
                 candidates.append(
                     CandidateAction(
                         candidate_id=f"cand_move_plant_{f['plot_id']}",
@@ -675,34 +722,6 @@ def generate_candidates(
                         target_y=f["y"],
                         goal_progress_milli=min(1000, 720 + farm_bonus),
                         summary=f"Walk to empty plot ({f['x']},{f['y']})",
-                    )
-                )
-        if tend_f:
-            f = tend_f[0]
-            if abs(f["x"] - cx) + abs(f["y"] - cy) <= 1:
-                candidates.append(
-                    CandidateAction(
-                        candidate_id=f"cand_tend_{f['plot_id']}",
-                        action_type="FARM",
-                        action_family="farm",
-                        params={"plot_id": f["plot_id"], "crop_id": f["crop_id"], "op": "tend"},
-                        target_id=f["plot_id"],
-                        goal_progress_milli=min(1000, 780 + farm_bonus),
-                        commitment_milli=750,
-                        summary=f"Tend growing crop at ({f['x']},{f['y']})",
-                    )
-                )
-            elif not ready_f and not empty_f:
-                candidates.append(
-                    CandidateAction(
-                        candidate_id=f"cand_move_tend_{f['plot_id']}",
-                        action_type="MOVE",
-                        action_family="move",
-                        params={"to_x": f["x"], "to_y": f["y"]},
-                        target_x=f["x"],
-                        target_y=f["y"],
-                        goal_progress_milli=min(1000, 700 + farm_bonus),
-                        summary=f"Walk to tend farm at ({f['x']},{f['y']})",
                     )
                 )
 

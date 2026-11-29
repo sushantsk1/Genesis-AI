@@ -30,6 +30,25 @@ from genesis.storage.manifest import read_health, write_health
 from genesis.storage.repository import StateRepository
 
 
+def _with_budgeted_target_ai(bundle: Any) -> Any:
+    return bundle.model_copy(
+        update={
+            "ai": bundle.ai.model_copy(
+                update={
+                    "mode": "budgeted",
+                    "profile": "target",
+                    "max_requests_per_run": 24,
+                    "target_requests_per_slot": 12,
+                    "max_requests_per_utc_day": 300,
+                    "max_requests_per_utc_month": 9000,
+                    "provider_verified_daily_limit": 300,
+                    "provider_verified_monthly_limit": 9000,
+                }
+            )
+        }
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="genesis", description="Genesis AI simulation engine CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -143,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "advance":
             if getattr(args, "budgeted", False) and not args.offline:
-                bundle = bundle.model_copy(update={"ai": bundle.ai.model_copy(update={"mode": "budgeted"})})
+                bundle = _with_budgeted_target_ai(bundle)
             repo = StateRepository(args.state_dir)
             conn = repo.open()
             summaries = advance_days(
@@ -161,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "tick":
             if getattr(args, "budgeted", False) and not args.offline:
-                bundle = bundle.model_copy(update={"ai": bundle.ai.model_copy(update={"mode": "budgeted"})})
+                bundle = _with_budgeted_target_ai(bundle)
             storage_status, checkout_bytes, _ = check_storage_gates(
                 args.state_dir,
                 warn_mib=bundle.owner.storage_warn_mib,

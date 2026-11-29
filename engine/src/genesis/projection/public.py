@@ -279,11 +279,15 @@ def export_public_projection(
 
     quota_path = state_dir / "ops" / "quota.json"
     observed_ai_mode = bundle.ai.mode
-    if observed_ai_mode == "offline" and quota_path.exists():
+    observed_ai_profile = bundle.ai.profile
+    if quota_path.exists():
         try:
             qdata = json.loads(quota_path.read_text(encoding="utf-8"))
             if int(qdata.get("lifetime_used", 0)) > 0 or int(qdata.get("reserved_today", 0)) > 0:
-                observed_ai_mode = "budgeted"
+                if observed_ai_mode == "offline":
+                    observed_ai_mode = "budgeted"
+                if int(qdata.get("used_today", 0)) > 5 or int(qdata.get("reserved_today", 0)) > 5:
+                    observed_ai_profile = "target"
         except Exception:
             pass
 
@@ -305,7 +309,7 @@ def export_public_projection(
         "state_revision": state_revision,
         "latest_event_seq": world["last_seq"],
         "ai_mode": observed_ai_mode,
-        "ai_profile": bundle.ai.profile,
+        "ai_profile": observed_ai_profile,
         "primary_model": bundle.ai.primary_model,
         "metrics": latest_metrics,
         "available_chunks": {

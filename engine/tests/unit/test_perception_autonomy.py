@@ -53,3 +53,22 @@ def test_autonomous_society_growth_builds_trades_families_and_laws(tmp_path: Pat
     assert ev_counts.get("VOTE_CAST", 0) >= 1
     assert conn.execute("SELECT COUNT(*) FROM relationship WHERE is_partner=1").fetchone()[0] >= 2
     conn.close()
+
+
+def test_budgeted_target_ai_serves_at_least_10_citizens(tmp_path: Path) -> None:
+    from genesis.cli import _with_budgeted_target_ai
+    from genesis.cognition.budget import select_citizens_for_llm
+
+    bundle = _with_budgeted_target_ai(load_bundle())
+    assert bundle.ai.mode == "budgeted"
+    assert bundle.ai.profile == "target"
+    assert bundle.ai.max_requests_per_run >= 20
+
+    repo = StateRepository(tmp_path / "state")
+    conn = repo.create_fresh()
+    initialize_world(conn, bundle, seed=281019, world_id="test_llm_share")
+
+    picked = select_citizens_for_llm(conn, day=1, budget=12)
+    assert len(picked) == 12
+    assert len(set(picked)) == 12
+    conn.close()
