@@ -119,16 +119,27 @@ class NvidiaAdapter:
     ) -> None:
         self.ai_cfg = ai_cfg
         self.quota_store = quota_store
-        self.semaphore = asyncio.Semaphore(ai_cfg.max_concurrency)
         self.transport = transport
         self._clients: dict[str, Any] = {}
         self._structured_supported: dict[str, bool] = {}
         self._reserved_utc_day = reserved_utc_day
         self._enforce_rate_limit = enforce_rate_limit
-        self._rate_lock = asyncio.Lock()
+        self._bound_loop: asyncio.AbstractEventLoop | None = None
+        self._semaphore: asyncio.Semaphore | None = None
+        self._rate_lock: asyncio.Lock | None = None
         self._last_dispatch_mono = 0.0
         self.used_attempts = 0
         self.used_strategic = 0
+
+    def _ensure_loop_primitives(self) -> tuple[asyncio.Semaphore, asyncio.Lock]:
+        loop = asyncio.get_running_loop()
+        if self._bound_loop is not loop:
+            self._bound_loop = loop
+            self._semaphore = asyncio.Semaphore(self.ai_cfg.max_concurrency)
+            self._rate_lock = asyncio.Lock()
+            self._clients.clear()
+        assert self._semaphore is not None and self._rate_lock is not None
+        return self._semaphore, self._rate_lock
 
     def _get_client(self, model: str) -> Any:
         if model in self._clients:
@@ -159,7 +170,8 @@ class NvidiaAdapter:
         if rpm <= 0:
             return
         min_interval = 60.0 / rpm
-        async with self._rate_lock:
+        _, rate_lock = self._ensure_loop_primitives()
+        async with rate_lock:
             wait_s = 0.0
             if self._last_dispatch_mono > 0:
                 elapsed_mono = time.monotonic() - self._last_dispatch_mono
@@ -237,7 +249,8 @@ class NvidiaAdapter:
                 self.used_strategic += 1
 
             try:
-                async with self.semaphore:
+                sem, _ = self._ensure_loop_primitives()
+                async with sem:
                     raw = await asyncio.wait_for(
                         self._call_provider(model, FIXED_SYSTEM_PROMPT, user_payload),
                         timeout=float(self.ai_cfg.request_timeout_seconds),
