@@ -197,9 +197,18 @@ def export_public_projection(
     top_events = rank_top_events(recent_events, limit=5)
     _write_json(snap_root / "events/recent.json", {"events": recent_events, "top_events": top_events})
 
-    # Activity (citizen movement/actions from last 7 days for replay scrubber)
+    # Activity (citizen movement/actions and visible world milestones from last 7 days for replay)
     act_rows = conn.execute(
-        "SELECT seq, id, day, phase, type, actor_id, tile_json, data_json FROM event WHERE day >= ? AND type IN ('CITIZEN_MOVED', 'ACTION_SUCCEEDED', 'CITIZEN_CREATED', 'CITIZEN_DIED') ORDER BY seq DESC LIMIT 600",
+        """SELECT seq, id, day, phase, type, actor_id, tile_json, data_json
+           FROM event
+           WHERE day >= ? AND type IN (
+               'CITIZEN_MOVED', 'ACTION_SUCCEEDED', 'CITIZEN_CREATED', 'CITIZEN_DIED',
+               'CROP_HARVESTED', 'CROP_PLANTED', 'STRUCTURE_CREATED', 'TASK_PROGRESSED',
+               'MARKET_ORDER_CREATED', 'MARKET_ORDER_FILLED',
+               'TECH_RESEARCH_PROGRESSED', 'TECH_UNLOCKED',
+               'PROPOSAL_CREATED', 'BIRTH_COMPLETED', 'FESTIVAL_HELD'
+           )
+           ORDER BY seq DESC LIMIT 600""",
         (max(0, world["day"] - 7),),
     ).fetchall()
     _write_json(snap_root / "activity.json", [

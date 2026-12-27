@@ -123,7 +123,8 @@ test('all 11 routes render without crash at minimum 1024x768', async ({ page }) 
   for (const { path, check } of routes) {
     await page.goto(path);
     if (check === 'canvas') {
-      await expect(page.locator('canvas')).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('canvas[aria-label="Genesis 2D world map"]')).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('[aria-label="World minimap"]')).toBeVisible({ timeout: 10000 });
     } else {
       await expect(page.getByRole('heading').first()).toBeVisible({ timeout: 5000 });
     }

@@ -5,6 +5,7 @@ import {
   loadSnapshotBundle,
   SnapshotLoadError,
 } from '../api/snapshot';
+import { findInitialReplayIndex } from '../world/activityReplay';
 import type {
   ActivityEvent,
   CitizenSummary,
@@ -112,20 +113,28 @@ interface WorldStoreState {
   commands: CommandsData | null;
 
   selectedCitizenId: string | null;
+  selectedStructureId: string | null;
   selectedTile: { x: number; y: number } | null;
   selectedEventId: string | null;
+  followCitizenId: string | null;
+  forceDaylight: boolean;
   mapOverlay: 'terrain' | 'fertility' | 'ownership';
   replayPlaying: boolean;
+  replaySpeed: 0.5 | 1 | 2 | 4;
   replayIndex: number;
   followedIds: string[];
   recap: RecapSummary | null;
 
   fetchSnapshot: () => Promise<void>;
   selectCitizen: (id: string | null) => void;
+  selectStructure: (id: string | null) => void;
   selectTile: (pos: { x: number; y: number } | null) => void;
   selectEvent: (id: string | null) => void;
+  setFollowCitizenId: (id: string | null) => void;
+  setForceDaylight: (force: boolean) => void;
   setMapOverlay: (overlay: 'terrain' | 'fertility' | 'ownership') => void;
   setReplayPlaying: (playing: boolean) => void;
+  setReplaySpeed: (speed: 0.5 | 1 | 2 | 4) => void;
   setReplayIndex: (idx: number) => void;
   toggleFollow: (id: string) => void;
 }
@@ -147,10 +156,14 @@ export const useWorldStore = create<WorldStoreState>((set, get) => ({
   commands: null,
 
   selectedCitizenId: null,
+  selectedStructureId: null,
   selectedTile: null,
   selectedEventId: null,
+  followCitizenId: null,
+  forceDaylight: false,
   mapOverlay: 'terrain',
   replayPlaying: false,
+  replaySpeed: 1,
   replayIndex: 0,
   followedIds: readFollowed(),
   recap: null,
@@ -183,6 +196,14 @@ export const useWorldStore = create<WorldStoreState>((set, get) => ({
         // ignore storage quota errors
       }
 
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+      const shouldAutoPlay = !prefersReducedMotion && bundle.activity.length > 1;
+      const startReplayIdx = shouldAutoPlay
+        ? findInitialReplayIndex(bundle.activity, 140)
+        : Math.max(0, bundle.activity.length - 1);
+
       set({
         loading: false,
         error: null,
@@ -198,7 +219,8 @@ export const useWorldStore = create<WorldStoreState>((set, get) => ({
         institutions: bundle.institutions,
         technology: bundle.technology,
         commands: bundle.commands,
-        replayIndex: Math.max(0, bundle.activity.length - 1),
+        replayPlaying: shouldAutoPlay,
+        replayIndex: startReplayIdx,
         recap,
       });
     } catch (err) {
@@ -208,11 +230,15 @@ export const useWorldStore = create<WorldStoreState>((set, get) => ({
     }
   },
 
-  selectCitizen: (id) => set({ selectedCitizenId: id }),
+  selectCitizen: (id) => set((s) => ({ selectedCitizenId: id, selectedStructureId: id ? null : s.selectedStructureId, followCitizenId: id ? s.followCitizenId : null })),
+  selectStructure: (id) => set((s) => ({ selectedStructureId: id, selectedCitizenId: id ? null : s.selectedCitizenId, followCitizenId: id ? null : s.followCitizenId })),
   selectTile: (pos) => set({ selectedTile: pos }),
   selectEvent: (id) => set({ selectedEventId: id }),
+  setFollowCitizenId: (followCitizenId) => set({ followCitizenId }),
+  setForceDaylight: (forceDaylight) => set({ forceDaylight }),
   setMapOverlay: (mapOverlay) => set({ mapOverlay }),
   setReplayPlaying: (replayPlaying) => set({ replayPlaying }),
+  setReplaySpeed: (replaySpeed) => set({ replaySpeed }),
   setReplayIndex: (replayIndex) => set({ replayIndex }),
   toggleFollow: (id) => {
     const cur = get().followedIds;
